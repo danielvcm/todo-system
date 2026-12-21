@@ -1,0 +1,62 @@
+# Quickstart: Validate Assistant Task Actions
+
+This guide validates the task tools through the user's existing Home Assistant, Gemini, and Telegram setup. It does not configure a new bot, change the frontend, or move the SQLite database.
+
+## Prerequisites
+
+- Home Assistant Core 2026.7 or newer, with Assist available.
+- Pyscript installed and the existing todo-system database and two household users available.
+- Google Gemini configured as a Home Assistant conversation agent with **Device control** AI tools enabled.
+- The existing Telegram bot route forwards messages to that Gemini conversation agent.
+- An administrator can merge the scripts and expose them to Assist. Do not enable the broad administrator-only **Home Assistant** AI tool set just for these chore actions.
+
+## Install the action definitions
+
+1. Back up the Home Assistant configuration and the existing todo-system SQLite file.
+2. Set `HA_CONFIG_DIR` if the Home Assistant config directory is not `/config`, then run `./scripts/deploy_assistant_actions.sh` from the repository root. Confirm that the entry point is installed under `/config/pyscript/`, the task package is importable from `/config/pyscript/modules/`, the existing database path remains unchanged, and the migration gives existing assigned tasks `individual` scope and unassigned tasks `unassigned` scope.
+3. Merge the eight definitions from `ha/assistant_actions.yaml` into the Home Assistant script configuration. Do not replace an existing `scripts.yaml`.
+4. Reload Pyscript and Home Assistant scripts. Confirm the eight services and scripts are available and have the expected descriptions and fields.
+5. Under **Settings > Automations & scenes > Scripts > [script] > Settings > Voice assistants**, expose only the eight todo-system scripts to Assist.
+6. Verify that the Gemini conversation agent uses **Device control** and can see the eight script tools. Verify the Telegram route uses that same agent.
+
+## Validate the task flows
+
+Use the actual Home Assistant usernames in the examples.
+
+1. Ask Gemini who can be assigned a task.
+   - Expected: the assistant calls the member-list tool and returns the current usernames. The tool result contains neither task-system IDs nor raw Home Assistant user IDs.
+2. Ask Gemini to create an unassigned task with only a title.
+   - Expected: one new task is saved, and the response includes its stable task ID and title.
+3. Create one task for each household member by username, including a due date or due window.
+   - Expected: the assistant uses the exact usernames from the lookup; each task is assigned to the requested member and the response identifies the assignee and schedule.
+4. Create a shared task for both members and retrieve it as each household user.
+   - Expected: both usernames are shown as assignees. When either member completes the occurrence, it is shown completed for both.
+5. Request tasks due today, then request them for a date containing a known single-date, interval, and recurring task.
+   - Expected: only applicable occurrences are returned, with IDs, readable assignees, and open/completed state. An empty date returns an empty list.
+6. Complete one returned task by task ID and due date, then retrieve that date again.
+   - Expected: the same occurrence is shown completed with a completion timestamp. Repeating the completion does not create another occurrence.
+7. Try both recurrence modes.
+   - Expected: fixed-interval occurrences remain anchored to the start date regardless of completion. For completion-relative recurrence, no next occurrence is due until the current one is completed, then the next due date is the completion date plus the configured interval.
+   - Existing recurrence rules without an explicit mode continue using fixed-interval behavior.
+8. Search by a title fragment using different casing, with and without a username filter; also search for no matches and for more than ten matches.
+   - Expected: matches are case-insensitive; no matches return an empty list; results never exceed ten, uncompleted tasks rank first, due-date proximity uses the reference date, and overflow sets `truncated`.
+9. Try an unknown or ambiguous username, invalid date, incomplete due window, and an invalid task/date combination.
+   - Expected: the assistant asks for clarification or returns an explicit error; no unintended task or completion is persisted.
+10. Use each household user's Home Assistant identity to search, retrieve, inspect history, complete, and update a task created or assigned to the other user. Also try deleting a disposable task created by the other user, after the assistant requests and receives explicit verbal confirmation.
+   - Expected: both users can perform these actions regardless of task assignment. The requested update changes only supplied fields, omitted fields remain unchanged, explicit clearing works, and an invalid update leaves the task unchanged. Deletion succeeds only after confirmation and removes only the selected task.
+11. Request completion history for that task, including a second page when enough completed occurrences exist.
+   - Expected: only completed occurrences for that task are returned, newest due date first, with accurate `total`, `limit`, and `offset` values. A task with no history returns an empty page and zero total.
+12. Ask to delete a task by ID.
+   - Expected: the assistant identifies the task and explains that its completion history will also be deleted, then asks for explicit confirmation. Declining or not confirming leaves it intact; confirming deletes only that task.
+13. Repeat member lookup, search, create, retrieve, complete, update, history, and verbally confirmed deletion through the existing Telegram conversation as each household user.
+   - Expected: both users reach the same Gemini agent and can use the tools under the agreed household-wide permissions. If the Telegram path does not preserve each sender's identity or use this Gemini agent, record that as an integration prerequisite rather than adding a second task API.
+
+## Automated validation
+
+From the repository root, run the focused Python tests for the action adapters and their SQLite behavior:
+
+```bash
+pytest tests/unit/test_assistant_actions.py tests/integration/test_assistant_actions.py
+```
+
+The test cases should cover migration of existing assignment scopes, member lookup and omission of both internal user IDs from every assistant-facing result, case-insensitive task search and its ten-result cap/order, individual/shared/unassigned task assignment, task creation for both users by exact username, both recurrence modes, default/local-date retrieval, all due-date forms, shared completion by either user, wrong occurrence dates, repeated completion, partial updates and explicit clearing, invalid update atomicity, confirmation-gated deletion and its history effect, per-task history pagination, and error propagation. The Gemini/Telegram checks above require the configured Home Assistant instance and cannot be treated as deterministic local CI tests.

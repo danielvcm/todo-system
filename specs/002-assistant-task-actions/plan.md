@@ -1,0 +1,104 @@
+# Implementation Plan: Assistant Task Actions
+
+**Branch**: `feature/002-assistant-task-actions` *(planned; current checkout remains `feature/001-household-chore-tracker`)* | **Date**: 2026-12-20 | **Spec**: [spec.md](./spec.md)
+
+**Input**: Feature specification from `/specs/002-assistant-task-actions/spec.md`
+
+## Summary
+
+Expose eight narrowly scoped Home Assistant scripts as separate AI tools: list household members, search tasks, create a task, retrieve tasks due on a date, complete an occurrence, update a task, delete a task, and retrieve a task's completion history. Member lookup returns current usernames; create and update accept an exact username and resolve it internally. Tasks can be individual, shared by both household members, or unassigned. Mutations target task IDs; updates change only explicitly supplied fields, while deletion requires a separate verbal confirmation. Search is case-insensitive, capped at ten prioritized results, and read-only. Recurrence supports fixed-interval and completion-relative modes. Both household members may manage every task. Use typed Pyscript services behind the scripts and keep the generic dispatcher internal.
+
+## Technical Context
+
+**Language/Version**: Python 3.11 for the existing task logic; Home Assistant Core 2026.7 or newer for native script-to-AI-tool exposure. Confirm the installed Home Assistant version before implementation.
+
+**Primary Dependencies**: Home Assistant scripts and Assist AI tools; HACS Pyscript services; the already configured Google Gemini conversation agent and Telegram-to-assistant route.
+
+**Storage**: Existing SQLite database and `users`, `tasks`, and `occurrences` tables. Add a migration for explicit task assignment scope (`individual`, `shared`, `unassigned`); represent recurrence mode in the existing recurrence-rule JSON.
+
+**Testing**: pytest unit tests for action adapters and validation; deterministic integration tests for each service against a temporary SQLite database; a Home Assistant acceptance run through Gemini and the existing Telegram route.
+
+**Target Platform**: Home Assistant OS with Pyscript, Assist, and the user's existing Gemini and Telegram configuration.
+
+**Project Type**: Home Assistant-embedded application with Python task logic and Home Assistant YAML action definitions.
+
+**Performance Goals**: Keep task operations synchronous and short; persist and return the result in one Home Assistant action invocation. Completion must appear in the next retrieval within the specification's 60-second limit. History queries must return bounded pages. No end-to-end latency target is set for the external Gemini response.
+
+**Constraints**: No additional server; schema change is limited to the assignment-scope migration; only the eight specific task/member scripts are exposed to Assist. Do not expose the generic dispatcher as an AI tool or require the broad administrator-only Home Assistant AI tool set. Validate inputs in the backend because Home Assistant script field requirements are descriptive/UI metadata, not runtime validation. Both household members have authority over all household tasks. Require explicit verbal confirmation before destructive deletion and preserve task data on invalid updates. Keep the broad frontend repair out of scope; assess/document how the existing frontend represents shared assignment. Make action deployment independent of the frontend build.
+
+**Scale/Scope**: One household with two existing Home Assistant users. In scope are member lookup, bounded task search, task creation, date-based retrieval, occurrence completion, task updates, task deletion, completed-occurrence history, shared assignments, and both recurrence modes. Search matches title text case-insensitively, optionally filters by username, returns at most ten tasks, ranks uncompleted occurrences first and then by nearest due date to a reference date (default: household-local today), and returns an empty list for no matches. Use task IDs returned by assistant actions to identify targets; ask for clarification rather than guessing when a task ID is not known. Broad frontend repair and future non-task features remain out of scope.
+
+**Deployment prerequisite**: Verify the installed Home Assistant version supports exposed scripts as AI tools. The repository's existing deployment script targets `/config/pyscripts/`, while Pyscript's documented load path is `/config/pyscript/`; add an action-only deploy command that uses the supported path without building the frontend or relocating the existing database.
+
+**References**: [research.md](./research.md), [data-model.md](./data-model.md), [contracts/assistant-actions.md](./contracts/assistant-actions.md), and [quickstart.md](./quickstart.md).
+
+## Constitution Check
+
+### Before Phase 0
+
+- **Security & Privacy**: PASS. Expose only the eight member/task scripts through Assist's Device control tools; validate all inputs, omit internal task-system and raw Home Assistant user IDs from assistant-facing results, require explicit verbal confirmation for deletion, and restrict operations to this household's existing records. Both members may operate on all household tasks. Do not log full chat text or credentials.
+- **Simplicity & Maintainability**: PASS WITH JUSTIFIED DATA-MODEL CHANGE. Use Home Assistant's built-in script and Pyscript capabilities, reuse existing user/task operations, and add no external service or server. One assignment-scope column is required to distinguish shared tasks from unassigned tasks.
+- **Test-First & Automated QA**: PASS WITH VALIDATION PLAN. Add unit and deterministic service-boundary tests before implementation. Exercise action-to-database journeys in automated tests; validate actual Gemini and Telegram routing in the Home Assistant acceptance guide because those require the user's configured external services.
+- **Observability & Monitoring**: PASS. Keep structured operation/error logging and return explicit results; never turn action errors into a success response.
+- **Semantic Versioning & Compatibility**: PASS. Add new named tools without removing the existing dispatcher or changing task storage. Document stable action inputs and outputs.
+- **Technology Stack & Deployment**: PASS. The actions run inside Home Assistant using the project's established Pyscript/SQLite stack; no separate HTTP server is introduced.
+
+### After Phase 1 Design
+
+All gates still pass. The plan limits model access to eight exposed scripts, preserves existing records with one additive assignment-scope migration, validates the Pyscript load/deployment mapping as part of this feature, and includes deterministic tests plus a live Home Assistant acceptance procedure. No constitution exception is required.
+
+## Design Decisions
+
+1. **Use exposed Home Assistant scripts as the AI-facing tools.** Home Assistant exposes each Assist-enabled script as an individual AI tool, including its description, field descriptions, and returned result. This directly supports the user's request for operation-specific tools while using the less-privileged Device control set.
+2. **Keep typed Pyscript services behind the scripts.** Register `todo_system.list_household_members`, `todo_system.search_tasks`, `todo_system.create_task`, `todo_system.get_due_tasks`, `todo_system.complete_task`, `todo_system.update_task`, `todo_system.delete_task`, and `todo_system.get_task_history` as response-capable services with explicit descriptions. Each service adapts named parameters to existing user/task functions and validated search/assignment/recurrence logic; the assistant does not receive a generic `action` selector.
+3. **Discover members and tasks before mutation.** The member-list action returns current usernames, not internal IDs. Create/update accept an exact username from that list and resolve it internally. The read-only task finder returns at most ten candidates, with task IDs and readable details, so the assistant can disambiguate before acting.
+4. **Model assignment scope explicitly.** Use `individual`, `shared`, and `unassigned` states. Migrate existing assigned tasks to `individual` and null-assignee tasks to `unassigned`. A shared task applies to both current household members; the existing task/date occurrence has one global completion state, so either member's completion closes it for both.
+5. **Support two recurrence modes.** Preserve existing interval rules as fixed intervals anchored to their start date. Add a completion-relative mode whose first occurrence is due at the start date and whose next occurrence is calculated from the household-local date of the previous completion plus the interval. Do not create duplicate task rows for recurring occurrences.
+6. **Guard task mutations and return structured results.** Updates require a task ID and allowlisted fields; omitted fields remain unchanged, explicit null clears supported optional fields, and invalid updates do not persist. Deletion requires the assistant to identify the task, explain that its completion history will also be deleted, and wait for an explicit verbal yes. User IDs are omitted from assistant-facing results; task IDs and readable usernames are returned as needed. History contains completed occurrences only with bounded pagination.
+7. **Preserve existing application paths.** Keep the generic dispatcher separate and do not expose it as an AI tool. Do not perform the broad frontend repair; document the shared-assignment display limitation of the current UI and preserve existing records/data paths.
+8. **Keep deployment changes limited to the required action runtime.** Add a Pyscript entry point and script definitions, and an action-only deployment command that loads the existing Python package and entry point from Pyscript's documented paths. Preserve the configured SQLite file path and avoid building or deploying the frontend.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/002-assistant-task-actions/
+├── plan.md
+├── research.md
+├── data-model.md
+├── quickstart.md
+├── contracts/
+│   └── assistant-actions.md
+└── tasks.md                 # Created by /speckit.tasks, not this plan
+```
+
+### Source Code (repository root)
+
+```text
+ha/
+├── assistant_actions.yaml       # Eight script tool definitions; merge into HA scripts config
+├── pyscript/
+│   └── assistant_actions.py     # Pyscript service entry point and response adapters
+└── pyscripts/                   # Existing task logic and SQLite package
+    ├── todo_services.py
+    ├── todo_db.py
+    ├── recurrence.py
+    └── _utils.py
+
+scripts/
+├── deploy_assistant_actions.sh  # Deploy action runtime without building the frontend
+└── deploy_to_ha.sh              # Existing full application deployment
+
+tests/
+├── unit/
+│   └── test_assistant_actions.py
+└── integration/
+    └── test_assistant_actions.py
+```
+
+**Structure Decision**: Keep task/domain logic in the existing `ha/pyscripts/` Python package. Deploy that importable package under Pyscript's `modules/` directory and the thin service entry point under its supported script directory. Add a standalone Home Assistant script-definition file for the eight Assist-exposed tools and an action-only deploy helper. Unit tests cover mapping and validation; integration tests cover the services and assignment/recurrence migrations against a temporary database, including shared completion, both recurrence modes, search ordering/caps, confirmation-gated deletion, partial updates, and history pagination. The quickstart covers live Assist/Gemini and Telegram verification.
+
+## Complexity Tracking
+
+No constitution violations or additional external components are introduced. One database migration is justified to distinguish shared assignment from unassigned tasks.

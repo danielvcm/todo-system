@@ -1,0 +1,202 @@
+# Feature Specification: Assistant Task Actions
+
+**Feature Branch**: `002-assistant-task-actions`
+
+**Created**: 2026-12-20
+
+**Status**: Draft
+
+**Input**: User description: "I have an assistant using Gemini and a Telegram bot integrated with Home Assistant. I want the AI to manage household tasks through specific actions for member lookup, task search, creation, retrieval, completion, update, deletion, and completion history. Tasks may be assigned to one member, shared by both, or left unassigned; either member can manage all tasks."
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Create a Task Through the Assistant (Priority: P1)
+
+As a household member, I want to ask the assistant to create a chore for either household member so I can record tasks without using the web frontend.
+
+**Why this priority**: Task creation is the main way to capture new chores, and assigning to either person makes the assistant useful for the whole household.
+
+**Independent Test**: Ask the assistant to look up the available household usernames, create a task for each by username, and verify that each task is saved once with the requested assignee and details.
+
+**Acceptance Scenarios**:
+
+1. **Given** a user asks for a task assigned to a household member, **When** the assistant does not yet know the available members, **Then** it retrieves the household username list before choosing an assignee.
+2. **Given** the assistant has the member list and the user identifies one listed username, **When** the assistant creates a task with a title, **Then** the task is assigned to that member and the assistant confirms the task title and assignee.
+3. **Given** a task request with an optional due date, due window, or recurrence, **When** the assistant creates it, **Then** the saved task retains the requested supported scheduling details.
+4. **Given** a request with a missing title or an assignee that cannot be matched unambiguously to one listed username, **When** the assistant cannot safely determine the task details, **Then** it asks for the missing information and does not create a task yet.
+5. **Given** a user requests a task shared by both household members, **When** the assistant creates it, **Then** it is marked shared and either member can complete its occurrence for both.
+
+### User Story 2 - Identify Household Members (Priority: P1)
+
+As a household member, I want the assistant to look up the current usernames that can be assigned a task so it can use the right person instead of guessing or relying on names hardcoded in its instructions.
+
+**Why this priority**: Member discovery is required for reliable task assignment when the assistant does not already know the household's member identities.
+
+**Independent Test**: Ask the assistant who can be assigned; verify it returns the household usernames currently known to the task system, without exposing internal user IDs.
+
+**Acceptance Scenarios**:
+
+1. **Given** the household users have been synchronized to the task system, **When** the assistant requests assignable members, **Then** it receives each member's current username, but not the internal task-system ID or raw Home Assistant user ID.
+2. **Given** a member is not returned by the member lookup, **When** the user asks to assign a task to that person, **Then** the assistant asks for clarification or reports that the member is unavailable and does not guess an identity.
+
+### User Story 3 - Retrieve Tasks Through the Assistant (Priority: P1)
+
+As a household member, I want to ask the assistant what chores are due so I can review them in the same conversation where I manage other household tasks.
+
+**Why this priority**: Retrieval lets household members get useful information from the assistant and verify that tasks were recorded or completed.
+
+**Independent Test**: Ask for tasks due today and for a specified date; verify the returned tasks match the existing task rules and include assignee and completion information.
+
+**Acceptance Scenarios**:
+
+1. **Given** tasks with single-date, interval, and recurring schedules, **When** a user asks for tasks due on a date, **Then** the assistant returns only tasks applicable to that date.
+2. **Given** no date is specified, **When** a user asks what is due, **Then** the assistant uses the household's current local date.
+3. **Given** a task occurrence is already completed, **When** it is returned for the requested date, **Then** its completed status is clear; if no tasks apply, the assistant says that none are due.
+
+### User Story 4 - Complete a Task Through the Assistant (Priority: P1)
+
+As a household member, I want to tell the assistant that a chore is complete so the household's task list stays current without using the web frontend.
+
+**Why this priority**: Completion is the core follow-through action and should work from the same assistant interface as task creation and retrieval.
+
+**Independent Test**: Complete a specific task occurrence through the assistant, then retrieve tasks for that date and verify that the occurrence is marked complete.
+
+**Acceptance Scenarios**:
+
+1. **Given** a task occurrence that has not been completed, **When** the user asks the assistant to complete that task for its due date, **Then** only that occurrence is marked complete and the assistant confirms the result.
+2. **Given** a task or occurrence that cannot be uniquely identified, **When** the user asks to complete it, **Then** the assistant requests enough detail to identify the intended occurrence and does not complete another task.
+3. **Given** a task occurrence that is already complete, **When** the user asks to complete it again, **Then** it remains completed without creating a duplicate occurrence.
+4. **Given** a shared task occurrence, **When** either household member completes it, **Then** the same occurrence is shown completed for both members.
+
+### User Story 5 - Update a Task Through the Assistant (Priority: P2)
+
+As a household member, I want to change an existing task's details so the task list stays accurate when plans or assignments change.
+
+**Why this priority**: Updating is a common task-management need, but the core create, retrieve, and complete flows can be useful independently.
+
+**Independent Test**: Update one field on an existing task using its task ID, verify the requested field changes, and verify all omitted fields remain unchanged.
+
+**Acceptance Scenarios**:
+
+1. **Given** a task ID returned by an assistant action and a valid field change, **When** the assistant updates the task, **Then** only the requested fields change and the result identifies the updated task.
+2. **Given** an optional field such as assignee, due date, due window, or recurrence, **When** the user explicitly asks to clear it, **Then** the assistant clears that field without changing unrelated task details.
+3. **Given** an unknown task ID, invalid update, or task that cannot be uniquely identified, **When** the user requests an update, **Then** the assistant reports the problem or asks for clarification and leaves the task unchanged.
+
+### User Story 6 - Delete a Task Through the Assistant (Priority: P2)
+
+As a household member, I want to remove a task that is no longer needed, while preventing accidental deletion.
+
+**Why this priority**: Deletion completes the task-management lifecycle, but it is destructive and must be guarded by an explicit confirmation.
+
+**Independent Test**: Request deletion of an identified task, verify the assistant summarizes the target and asks for confirmation, then confirm and verify only that task is deleted.
+
+**Acceptance Scenarios**:
+
+1. **Given** a task identified by a task ID and readable details, **When** the user requests deletion, **Then** the assistant states which task and completion history will be deleted and asks for explicit confirmation before calling the delete action.
+2. **Given** the user confirms deletion of that task, **When** the assistant calls the delete action, **Then** that task is deleted and the assistant confirms the result.
+3. **Given** the user declines, does not confirm, or the task ID is unknown, **When** deletion is requested, **Then** the task remains unchanged.
+
+### User Story 7 - View Task Completion History (Priority: P2)
+
+As a household member, I want to review completed occurrences for a task so I can see when it has been done.
+
+**Why this priority**: Completion history adds useful context but is not required for day-to-day creation, due-task retrieval, or completion.
+
+**Independent Test**: Request the history for a task ID with multiple completed occurrences and verify the returned dates and completion timestamps are accurate and paginated.
+
+**Acceptance Scenarios**:
+
+1. **Given** a known task ID with completed occurrences, **When** the user requests its history, **Then** the assistant returns only completed occurrences with their dates and completion timestamps.
+2. **Given** a task with no completed occurrences, **When** the user requests its history, **Then** the assistant returns an empty history and a total of zero.
+3. **Given** an unknown task ID or invalid pagination values, **When** the user requests history, **Then** the assistant returns an explicit error and no unrelated task history.
+
+### User Story 8 - Find Existing Tasks (Priority: P2)
+
+As a household member, I want the assistant to find tasks by title so I can identify an existing task before updating, deleting, or reviewing its history.
+
+**Why this priority**: Task search grounds later operations in real task IDs and avoids requiring users to remember internal identifiers.
+
+**Independent Test**: Search for a case-insensitive title fragment and verify that matching tasks are returned in the specified order with stable IDs; verify no matches return an empty list and results never exceed ten.
+
+**Acceptance Scenarios**:
+
+1. **Given** tasks whose titles match the query with different casing, **When** the assistant searches, **Then** matching is case-insensitive and an optional username filter is also case-insensitive.
+2. **Given** more than ten matching tasks, **When** the assistant searches, **Then** it returns no more than ten, prioritizes uncompleted tasks, orders by proximity of due date to the reference day, and indicates that results were truncated.
+3. **Given** no matching tasks, **When** the assistant searches, **Then** it returns an empty list without treating the result as an error.
+4. **Given** multiple similar matching tasks, **When** the user intends to update or delete one, **Then** the assistant asks the user to select the exact task before acting.
+
+### Edge Cases
+
+- No listed household member matches the requested assignee.
+- A request includes an invalid date, an invalid due window, or unsupported scheduling details.
+- An update has no editable fields, an unknown field, or an invalid combination of schedule fields.
+- A delete request has not received explicit user confirmation.
+- A task ID is not known to the assistant or identifies no current task.
+- A completion-history request exceeds a page boundary or has invalid pagination.
+- A task search has more than ten matches, no date, or no scheduled due date to use for ordering.
+- Multiple tasks have similar titles and the requested task occurrence is ambiguous.
+- The requested date has no applicable tasks.
+- A completion request is repeated or refers to an occurrence that does not exist.
+- The assistant action fails; the user must receive an explicit failure rather than a success confirmation.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: The assistant-facing task interface MUST provide separate, clearly described capabilities to list household members, search tasks, create a task, retrieve tasks for a date, update a task, delete a task, retrieve a task's completion history, and mark a task occurrence complete. Users and assistants MUST NOT need to select an operation through a generic free-form action name.
+- **FR-002**: The member-list capability MUST return each household member's current username as synchronized to the task system. It MUST NOT expose internal task-system IDs or raw Home Assistant user IDs.
+- **FR-003**: The create-task capability MUST accept a title and MUST support the currently available optional task details: description, assignment to an existing household member using a username returned by the member-list capability, shared assignment to both current household members, a single due date or inclusive due window, and a supported recurrence rule.
+- **FR-004**: The create-task capability MUST resolve a supplied username to exactly one current household member. It MUST allow assignment to either household member and MUST reject unknown or ambiguous usernames without guessing.
+- **FR-005**: A successful create-task request MUST create exactly one task and return enough information for the assistant to confirm its title, assignee username, and scheduling details.
+- **FR-006**: The retrieve-tasks capability MUST return task occurrences applicable to a requested date, including their task details, assignment scope, readable assignee username(s), scheduling details, and completion state. If no date is provided, it MUST use the household's current local date. It MUST NOT expose internal task-system IDs or raw Home Assistant user IDs.
+- **FR-007**: The complete-task capability MUST identify the target task occurrence by task and due date, persist its completed state, and return a result that can be clearly confirmed to the user.
+- **FR-008**: Repeating a completion request MUST NOT create duplicate occurrences or change which task was completed.
+- **FR-009**: Missing, invalid, unsupported, or ambiguous inputs MUST produce an explicit, understandable failure or a request for clarification; they MUST NOT be reported as successful or cause an unintended task change.
+- **FR-010**: Both household members MUST be authorized to use all assistant task actions on all household tasks; task assignment MUST NOT restrict who can update, delete, or complete a task. Actions MUST use the same household records and MUST NOT expose or modify data outside this household.
+- **FR-011**: Each assistant-facing capability MUST describe its purpose, required and optional inputs, successful result, and expected failure cases so an assistant can select and use it reliably.
+- **FR-012**: The update-task capability MUST identify its target by task ID and MUST change only explicitly supplied, supported fields. Omitted fields MUST remain unchanged; optional fields MUST be clearable explicitly. Assignment scope and assignee username MUST remain consistent. Invalid fields or values MUST leave the task unchanged.
+- **FR-013**: The delete-task capability MUST identify its target by task ID, verify the task exists, and MUST NOT be called until the assistant has described the task and the deletion of its completion history and received the user's explicit affirmative confirmation. Cancellation or absence of confirmation MUST leave the task unchanged.
+- **FR-014**: The task-history capability MUST identify its target by task ID and return only that task's completed occurrences, including due dates and completion timestamps. It MUST support bounded pagination and MUST NOT expose another task's history.
+- **FR-015**: The task-search capability MUST match title text case-insensitively and MAY filter by household username case-insensitively. No matches MUST return an empty list. It MUST return at most ten tasks, prioritize tasks with uncompleted relevant occurrences, then order by the closest scheduled due date to an optional reference date (default: household-local today), and indicate when results were truncated.
+- **FR-016**: Recurrence MUST support both fixed intervals anchored to the start date and completion-relative intervals. For completion-relative recurrence, the first occurrence is due on the start date; no subsequent occurrence is due until the current occurrence is completed, after which the next due date is the completion date in the household timezone plus the configured interval.
+- **FR-017**: A task MUST have an explicit assignment scope of `individual`, `shared`, or `unassigned`. `shared` means both current household members; completing a shared occurrence by either member MUST mark that single household occurrence complete for both. `individual` requires one existing household username; `unassigned` has no assignee.
+
+### Key Entities
+
+- **Household Member**: An existing member who can be assigned a task.
+- **Task**: A chore with a title and optional description, assignee, due date or due window, and recurrence.
+- **Task Occurrence**: A task scheduled for a particular date, with an open or completed state.
+- **Assistant Action**: A clearly described operation for household-member lookup, task search, task creation, due-task retrieval, task update/deletion, task completion-history retrieval, or occurrence completion.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: In all acceptance tests for the two registered household members, a valid create request results in exactly one task assigned to the requested member, with a confirmation containing the task title and assignee username.
+- **SC-002**: The retrieve action passes 100% of its acceptance tests for single-date tasks, due windows, recurring tasks, completed occurrences, and dates with no tasks.
+- **SC-003**: A completed occurrence is shown as completed in the next retrieval for that date, within 60 seconds of the completion request.
+- **SC-004**: In all invalid or ambiguous-input tests, no unintended task is created or completed, and the assistant receives an explicit failure or clarification request.
+- **SC-005**: For an unambiguous request containing the required details, a household member can find, create, retrieve, complete, update, delete, or inspect a task's completion history through the assistant without opening the web frontend.
+- **SC-006**: The member-list action returns each household member's current username known to the task system and never returns internal task-system IDs or raw Home Assistant user IDs.
+- **SC-007**: A valid update changes only the requested fields; invalid updates leave the task unchanged.
+- **SC-008**: A task is deleted only after explicit user confirmation of the identified task; cancelled or unconfirmed requests do not delete it.
+- **SC-009**: Completion-history results contain only completed occurrences for the requested task, with accurate pagination totals and no unrelated task data.
+- **SC-010**: Task search matches case-insensitively, returns an empty list for no matches, never returns more than ten results, and follows the requested completion-status and due-date ordering.
+- **SC-011**: A shared task is shown as assigned to both current household members, and completing an occurrence as either member marks that occurrence complete for both.
+- **SC-012**: Fixed-interval recurrence remains anchored to its start date; completion-relative recurrence creates no subsequent due occurrence before the current one is completed and schedules the next after completion by the configured interval.
+
+## Assumptions
+
+- Home Assistant, the Gemini assistant, and the Telegram bot are already configured; this feature provides task capabilities for the existing assistant integration rather than setting up those products.
+- The two household members already exist in Home Assistant and have been synchronized to the task system's existing users table.
+- Task creation and retrieval use the existing task fields while supporting the defined fixed-interval and completion-relative recurrence modes and existing due-window behavior.
+- A retrieval request without a date means tasks applicable today in the household's local date.
+- Both registered household members are authorized to use all assistant task actions for all household tasks.
+- Existing recurrence rules without a `mode` use fixed-interval behavior. Completion-relative recurrence computes the next due date from the prior occurrence's local completion date; it does not create a new task row.
+- A shared assignment applies to both current household members and has one global completion state per occurrence.
+- Task search uses case-insensitive title substring matching, optional username filtering, a maximum of ten results, and due-date proximity to a reference date that defaults to today locally.
+- The web frontend is not part of this feature; fixing or redesigning it is deferred.
+- Task IDs from assistant create/retrieve/search results are the target identifiers for update, delete, completion, and history actions. The assistant must ask for clarification rather than infer an ID when the target is unknown.
+- Existing recurrence rules without a `mode` are interpreted as fixed-interval rules for compatibility.
+- Completion history means completed task occurrences only; it is not an audit log of task edits or deletions.
+- Notifications and additional future system features remain out of scope.
