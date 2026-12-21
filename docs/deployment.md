@@ -4,34 +4,46 @@
 
 This project is designed for deployment as a Home Assistant custom panel plus Pyscript handlers. The frontend is a static React/Vite build, and the backend is a set of Python modules copied into Home Assistant's Pyscript directory.
 
-## Recommended deployment flow
+## Deploy from a computer with SSH access
 
-1. Build the frontend locally:
+Copy `.env.example` to `.env` in the repository root and set your SSH destination. `.env` is ignored by Git and parsed as configuration data; it is not executed. The scripts accept only `HA_SSH_TARGET` and `HA_CONFIG_DIR`. Do not put SSH passwords or private keys in this file; use your SSH key/agent.
 
-```bash
-cd frontend
-npm install
-npm run build
+```dotenv
+HA_SSH_TARGET=your-user@homeassistant.local
+HA_CONFIG_DIR=/config
+# Optional: absolute path to the private key used by ssh -i
+# HA_SSH_IDENTITY_FILE=/home/your-user/.ssh/homeassistant_key
 ```
 
-2. Copy the built assets to Home Assistant:
+Once saved, run either deployment with one command from the repository root:
 
 ```bash
-scp -r frontend/dist/* user@homeassistant:/config/www/todo-system/
+./scripts/deploy_to_ha.sh
+./scripts/deploy_assistant_actions.sh
 ```
 
-3. Copy the backend modules:
+Install frontend dependencies once after cloning/updating the repository: `cd frontend && npm ci`. Environment variables already set in the shell override values in `.env`. When `HA_SSH_IDENTITY_FILE` is set, the scripts use that key with `IdentitiesOnly=yes`; the key itself never goes into `.env`.
+
+- `deploy_to_ha.sh` builds the frontend locally, then copies the frontend build and legacy Pyscript package. With remote `rsync` available, it removes stale files only inside `/config/www/todo-system/`. If remote `rsync` is unavailable, it falls back to `scp` and leaves older hashed frontend assets in place.
+- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/` and Python modules to `/config/pyscript/modules/pyscripts/`. It does not build the frontend or move the SQLite database.
+- Both scripts require SSH. They use `rsync` over SSH when it is installed locally and remotely; otherwise they use SSH/SCP.
+
+After deploying assistant actions, merge the script definitions from `ha/assistant_actions.yaml` into Home Assistant's script configuration, reload Pyscript and scripts, and expose the desired scripts to Assist. Back up the SQLite file before deploying schema changes.
+
+## Sync installed Python source for comparison
+
+To pull the currently installed Pyscript files and the custom backend package into a local snapshot without modifying Home Assistant or repository source files, run:
 
 ```bash
-scp ha/pyscripts/*.py user@homeassistant:/config/pyscripts/
+./scripts/sync_from_ha.sh
 ```
 
-4. Reload Home Assistant and verify the panel loads.
+The script uses the same `.env` SSH settings as the deploy scripts and stores timestamped snapshots under the ignored `.ha-sync/` directory. It copies only `*.py` files from `/config/pyscript/` and `/config/horacio_tailored_components/todo_system_backend/todo_system/`; it does not pull the database or configuration/secrets.
 
 ## Database and migration strategy
 
-- The SQLite database should live under the Home Assistant config directory, for example `/config/todo_system/todo.db`.
-- The backend should run migrations on startup and maintain a `meta` table with a `schema_version` entry.
+- The default SQLite database path is `/config/data/todo.sqlite`; `TODO_DB_PATH` can override it. Keep the existing path unchanged when deploying.
+- The backend applies migrations through the shared database module and maintains a `meta` table with a `schema_version` entry.
 - When changing the schema, bump the version and add an explicit migration in the backend module before deploying the new scripts.
 - Preserve the database during upgrades and take a backup before any schema change.
 

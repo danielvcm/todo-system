@@ -2,9 +2,11 @@ import sqlite3
 import json
 import os
 import fcntl
-from contextlib import contextmanager
 from pathlib import Path
-from .config import DB_PATH, PRAGMAS
+try:
+    from pyscripts.config import DB_PATH, PRAGMAS
+except ImportError:
+    from .config import DB_PATH, PRAGMAS
 
 
 class FileLock:
@@ -47,18 +49,33 @@ def safe_json_loads(s: str):
         return s
 
 
-@contextmanager
-def with_db(path: str | os.PathLike | None = None):
-    """Context manager yielding a sqlite3.Connection with PRAGMAs applied."""
-    db_path = Path(path) if path else Path(DB_PATH)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), detect_types=sqlite3.PARSE_DECLTYPES)
-    try:
-        cur = conn.cursor()
-        # Apply pragmas
-        for k, v in PRAGMAS.items():
-            cur.execute(f"PRAGMA {k}={v}")
-        conn.commit()
-        yield conn
-    finally:
-        conn.close()
+class DatabaseConnection:
+    """Context manager yielding a SQLite connection with PRAGMAs applied."""
+
+    def __init__(self, path: str | os.PathLike | None = None):
+        self.db_path = Path(path) if path else Path(DB_PATH)
+        self.conn = None
+
+    def __enter__(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(
+            str(self.db_path), detect_types=sqlite3.PARSE_DECLTYPES
+        )
+        try:
+            cur = self.conn.cursor()
+            for key, value in PRAGMAS.items():
+                cur.execute(f"PRAGMA {key}={value}")
+            self.conn.commit()
+        except Exception:
+            self.conn.close()
+            self.conn = None
+            raise
+        return self.conn
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+
+
+with_db = DatabaseConnection

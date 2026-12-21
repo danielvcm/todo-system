@@ -1,0 +1,256 @@
+# For `script: !include_dir_merge_named scripts/`, place this file in that
+# directory as-is. The script definitions must be top-level keys, not nested
+# under another `script:` key.
+todo_list_household_members:
+  alias: Todo - List Household Members
+  description: List the current household usernames for task assignment.
+  fields: {}
+  mode: queued
+  sequence:
+    - action: pyscript.todo_list_household_members
+      response_variable: action_result
+    - stop: Return member result
+      response_variable: action_result
+
+todo_search_tasks:
+  alias: Todo - Search Tasks
+  description: Find existing tasks by title and optionally an exact username.
+  fields:
+    query:
+      description: Case-insensitive title text to search.
+      required: true
+      selector:
+        text:
+    assignee_username:
+      description: Optional exact household username to filter by.
+      required: false
+      selector:
+        text:
+    reference_date:
+      description: Optional ISO YYYY-MM-DD date used for ranking.
+      required: false
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_search_tasks
+      response_variable: action_result
+    - stop: Return search result
+      response_variable: action_result
+
+todo_create_task:
+  alias: Todo - Create Task
+  description: Create one household task with optional assignment and schedule details.
+  fields:
+    title:
+      description: Short task title.
+      required: true
+      selector:
+        text:
+    description:
+      description: Optional task details.
+      required: false
+      selector:
+        text:
+    assignment_scope:
+      description: individual, shared, or unassigned.
+      required: false
+      selector:
+        select:
+          options:
+            - individual
+            - shared
+            - unassigned
+    assignee_username:
+      description: Exact household username for an individual task.
+      required: false
+      selector:
+        text:
+    due_date:
+      description: Optional single due date in YYYY-MM-DD format.
+      required: false
+      selector:
+        date:
+    start_due_date:
+      description: Optional inclusive due-window start or recurrence start.
+      required: false
+      selector:
+        date:
+    end_due_date:
+      description: Optional inclusive due-window end.
+      required: false
+      selector:
+        date:
+    recurrence_rule:
+      description: Object with positive interval_days and fixed_interval or after_completion mode.
+      required: false
+      selector:
+        object:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_create_task
+      data:
+        title: "{{ title }}"
+        description: "{{ description | default(none) }}"
+        assignment_scope: "{{ assignment_scope | default('unassigned') }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        due_date: "{{ due_date | default(none) }}"
+        start_due_date: "{{ start_due_date | default(none) }}"
+        end_due_date: "{{ end_due_date | default(none) }}"
+        recurrence_rule: "{{ recurrence_rule | default(none) | to_json }}"
+      response_variable: action_result
+    - stop: Return create result
+      response_variable: action_result
+
+todo_get_due_tasks:
+  alias: Todo - Get Due Tasks
+  description: Retrieve task occurrences applicable to a household-local date.
+  fields:
+    date:
+      description: Optional ISO YYYY-MM-DD date; defaults to today.
+      required: false
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_get_due_tasks
+      response_variable: action_result
+    - stop: Return due tasks
+      response_variable: action_result
+
+todo_complete_task:
+  alias: Todo - Complete Task
+  description: Complete one identified task occurrence by task ID and due date.
+  fields:
+    task_id:
+      description: Stable task ID returned by retrieval or search.
+      required: true
+      selector:
+        number:
+          mode: box
+    due_date:
+      description: ISO YYYY-MM-DD occurrence date.
+      required: true
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_complete_task
+      response_variable: action_result
+    - stop: Return completion result
+      response_variable: action_result
+
+todo_update_task:
+  alias: Todo - Update Task
+  description: Partially update an identified task; omitted fields remain unchanged.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    title:
+      description: Optional new non-empty title.
+      required: false
+      selector:
+        text:
+    description:
+      description: Optional new description; null clears it.
+      required: false
+      selector:
+        text:
+    assignment_scope:
+      description: individual, shared, or unassigned.
+      required: false
+      selector:
+        select:
+          options:
+            - individual
+            - shared
+            - unassigned
+    assignee_username:
+      description: Exact household username required for individual assignment.
+      required: false
+      selector:
+        text:
+    due_date:
+      description: Optional single due date.
+      required: false
+      selector:
+        date:
+    start_due_date:
+      description: Optional due-window start or recurrence start.
+      required: false
+      selector:
+        date:
+    end_due_date:
+      description: Optional due-window end.
+      required: false
+      selector:
+        date:
+    recurrence_rule:
+      description: Optional recurrence object or explicit clear.
+      required: false
+      selector:
+        object:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_update_task
+      response_variable: action_result
+    - stop: Return update result
+      response_variable: action_result
+
+todo_delete_task:
+  alias: Todo - Delete Task
+  description: Permanently delete an identified task only after explicit confirmation.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    confirmed:
+      description: Must be true only after explicit verbal confirmation.
+      required: true
+      selector:
+        boolean:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_delete_task
+      response_variable: action_result
+    - stop: Return deletion result
+      response_variable: action_result
+
+todo_get_task_history:
+  alias: Todo - Get Task Completion History
+  description: Retrieve bounded completed-occurrence history for one task.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    limit:
+      description: Page size from 1 to 100.
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    offset:
+      description: Non-negative completed-occurrence offset.
+      required: false
+      selector:
+        number:
+          min: 0
+          mode: box
+  mode: queued
+  sequence:
+    - action: pyscript.todo_get_task_history
+      response_variable: action_result
+    - stop: Return history result
+      response_variable: action_result

@@ -50,7 +50,7 @@ All gates still pass. The plan limits model access to eight exposed scripts, pre
 ## Design Decisions
 
 1. **Use exposed Home Assistant scripts as the AI-facing tools.** Home Assistant exposes each Assist-enabled script as an individual AI tool, including its description, field descriptions, and returned result. This directly supports the user's request for operation-specific tools while using the less-privileged Device control set.
-2. **Keep typed Pyscript services behind the scripts.** Register `todo_system.list_household_members`, `todo_system.search_tasks`, `todo_system.create_task`, `todo_system.get_due_tasks`, `todo_system.complete_task`, `todo_system.update_task`, `todo_system.delete_task`, and `todo_system.get_task_history` as response-capable services with explicit descriptions. Each service adapts named parameters to existing user/task functions and validated search/assignment/recurrence logic; the assistant does not receive a generic `action` selector.
+2. **Keep typed Pyscript services behind the scripts.** Register `pyscript.todo_list_household_members`, `pyscript.todo_search_tasks`, `pyscript.todo_create_task`, `pyscript.todo_get_due_tasks`, `pyscript.todo_complete_task`, `pyscript.todo_update_task`, `pyscript.todo_delete_task`, and `pyscript.todo_get_task_history` as response-capable Pyscript services. Pyscript registers functions in its `pyscript` domain; each service adapts named parameters to task functions and validated search/assignment/recurrence logic. The assistant does not receive a generic `action` selector.
 3. **Discover members and tasks before mutation.** The member-list action returns current usernames, not internal IDs. Create/update accept an exact username from that list and resolve it internally. The read-only task finder returns at most ten candidates, with task IDs and readable details, so the assistant can disambiguate before acting.
 4. **Model assignment scope explicitly.** Use `individual`, `shared`, and `unassigned` states. Migrate existing assigned tasks to `individual` and null-assignee tasks to `unassigned`. A shared task applies to both current household members; the existing task/date occurrence has one global completion state, so either member's completion closes it for both.
 5. **Support two recurrence modes.** Preserve existing interval rules as fixed intervals anchored to their start date. Add a completion-relative mode whose first occurrence is due at the start date and whose next occurrence is calculated from the household-local date of the previous completion plus the interval. Do not create duplicate task rows for recurring occurrences.
@@ -79,9 +79,10 @@ specs/002-assistant-task-actions/
 ha/
 ├── assistant_actions.yaml       # Eight script tool definitions; merge into HA scripts config
 ├── pyscript/
-│   └── assistant_actions.py     # Pyscript service entry point and response adapters
+│   └── assistant_actions.py     # Thin Pyscript service entry point
 └── pyscripts/                   # Existing task logic and SQLite package
     ├── todo_services.py
+    ├── assistant_actions.py     # Assistant validation and response/business logic
     ├── todo_db.py
     ├── recurrence.py
     └── _utils.py
@@ -98,6 +99,40 @@ tests/
 ```
 
 **Structure Decision**: Keep task/domain logic in the existing `ha/pyscripts/` Python package. Deploy that importable package under Pyscript's `modules/` directory and the thin service entry point under its supported script directory. Add a standalone Home Assistant script-definition file for the eight Assist-exposed tools and an action-only deploy helper. Unit tests cover mapping and validation; integration tests cover the services and assignment/recurrence migrations against a temporary database, including shared completion, both recurrence modes, search ordering/caps, confirmation-gated deletion, partial updates, and history pagination. The quickstart covers live Assist/Gemini and Telegram verification.
+
+### Required Pyscript Implementation Rules
+
+- `ha/pyscript/assistant_actions.py` is the Pyscript-loaded entry point and
+  MUST contain direct, top-level `@service(supports_response="only")`
+  registrations. Do not use dynamic registration, decorator factories, or
+  conditional registration; Pyscript must be able to discover each service
+  from its decorated function.
+- Keep the entry point thin. Put assistant request validation, response
+  projection, and action logic in `ha/pyscripts/assistant_actions.py`, imported
+  as `pyscripts.assistant_actions`. Use absolute `pyscripts.*` imports in the
+  deployed package because Pyscript does not provide a normal relative-package
+  context. Preserve existing local-test import fallbacks.
+- Services are registered in the fixed `pyscript` domain; the decorated
+  function name determines the service name. Do not introduce a custom
+  `todo_system` or `todo_service` domain.
+- Preserve the existing `ha/pyscripts/` files and interfaces. In particular,
+  do not replace, relocate, or broadly rewrite `ha/pyscripts/todo_services.py`.
+  Make narrow, additive changes only when a feature task requires them, reuse
+  existing service functions, and preserve their callers and database
+  behavior.
+- Do not use generator-based `@contextmanager` helpers in Pyscript-loaded
+  modules; Pyscript can transform their generators into coroutines. Use
+  class-based context managers and preserve the existing `with_db(...)`
+  interface.
+- Deploy the entry point to `/config/pyscript/` and importable modules to
+  `/config/pyscript/modules/pyscripts/`. Keep using the configured SQLite
+  database path; action changes must not relocate or recreate the database.
+- When the installed custom backend is present, use `DB_PATH` from
+  `todo_system.config` as the authoritative database path. Resolve the
+  effective path in each assistant adapter and pass it explicitly to every
+  storage helper that accepts `db_path`; never rely on that helper's default
+  or pass `None`, because the local Pyscript default may be a different
+  database.
 
 ## Complexity Tracking
 

@@ -12,10 +12,25 @@ def parse_recurrence(recurrence_json: str | None):
     """
     if not recurrence_json:
         return None
-    try:
-        return json.loads(recurrence_json)
-    except Exception:
+    if isinstance(recurrence_json, dict):
+        rule = recurrence_json
+    else:
+        try:
+            rule = json.loads(recurrence_json)
+        except Exception:
+            return None
+    if not isinstance(rule, dict):
         return None
+    try:
+        interval = int(rule.get("interval_days", 0))
+    except (TypeError, ValueError):
+        return None
+    if interval <= 0:
+        return None
+    mode = rule.get("mode", "fixed_interval")
+    if mode not in ("fixed_interval", "after_completion"):
+        return None
+    return {"interval_days": interval, "mode": mode}
 
 
 def expand(task: dict, date: str) -> List[dict]:
@@ -41,16 +56,29 @@ def expand(task: dict, date: str) -> List[dict]:
     if not rule:
         return out
 
-    interval = int(rule.get("interval_days", 0))
-    if interval <= 0:
-        return out
+    interval = rule["interval_days"]
 
-    # If task has a start_due_date, check if target falls on the interval
     try:
         start = task.get("start_due_date")
         if not start:
             return out
         start_date = datetime.fromisoformat(start).date()
+        if rule["mode"] == "after_completion":
+            completion_dates = []
+            for completion in task.get("_completion_dates", []):
+                try:
+                    completion_dates.append(datetime.fromisoformat(completion).date())
+                except Exception:
+                    continue
+            if not completion_dates:
+                if target == start_date:
+                    out.append({"task_id": task.get("id"), "due_date": date})
+                return out
+            next_due = max(completion_dates) + timedelta(days=interval)
+            if target == next_due:
+                out.append({"task_id": task.get("id"), "due_date": date})
+            return out
+
         days = (target - start_date).days
         if days >= 0 and days % interval == 0:
             out.append({"task_id": task.get("id"), "due_date": date})

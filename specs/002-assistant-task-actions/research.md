@@ -13,7 +13,7 @@
 
 **Alternatives considered**:
 
-- Expose the generic `todo_system.request` dispatcher: rejected because the model would still need to choose an operation through a free-form action parameter.
+- Expose the generic `pyscript.handle_request` dispatcher: rejected because the model would still need to choose an operation through a free-form action parameter.
 - Use only ordinary exposed entities: rejected because the task operations require structured inputs and results rather than simple entity state or control.
 - Enable the broad Home Assistant AI tool set: rejected as the default. It can perform arbitrary Home Assistant actions and is administrator-only; specific exposed scripts minimize the AI-facing surface.
 
@@ -25,9 +25,9 @@
 
 ### 2. Use response-capable Pyscript services as the script implementation boundary
 
-**Decision**: Register eight named Pyscript services with explicit descriptions and response support. The member-list service adapts existing `list_users`; task search adds a bounded read-only query over existing task records. The remaining services validate named inputs, call existing task functions, and return dictionary results. Search is capped at ten prioritized candidates. The update service allowlists mutable fields and preserves omitted fields. The delete service requires a separate explicit verbal confirmation before deleting an existing task. The history service returns completed occurrences for one task with bounded pagination. The Assist-exposed scripts call these services and return their results.
+**Decision**: Register eight response-capable Pyscript services in the `pyscript` domain, with function names such as `todo_create_task`. The member-list service adapts existing `list_users`; task search adds a bounded read-only query over existing task records. The remaining services validate named inputs, call existing task functions, and return dictionary results. Search is capped at ten prioritized candidates. The update service allowlists mutable fields and preserves omitted fields. The delete service requires a separate explicit verbal confirmation before deleting an existing task. The history service returns completed occurrences for one task with bounded pagination. The Assist-exposed scripts call these services and return their results.
 
-**Rationale**: Pyscript supports services with a chosen `domain.service` name, descriptions and field metadata, and dictionary responses. Home Assistant scripts can pass a service response to their caller. This avoids creating another server or replacing the existing business logic. Script field metadata alone does not enforce required inputs at runtime, so the service remains responsible for validation.
+**Rationale**: Pyscript exposes decorated functions under the `pyscript` domain, supports response-capable services, and Home Assistant scripts can pass a service response to their caller. This avoids creating another server or replacing the existing business logic. Script field metadata alone does not enforce required inputs at runtime, so the service remains responsible for validation.
 
 **Alternatives considered**:
 
@@ -37,7 +37,7 @@
 
 **Sources**:
 
-- [Pyscript service reference](https://hacs-pyscript.readthedocs.io/en/latest/reference.html) — `@service` supports named service registration, field descriptions, and response dictionaries.
+- [Pyscript service reference](https://hacs-pyscript.readthedocs.io/en/latest/reference.html) — `@service` registers functions in Pyscript's service domain and supports response dictionaries.
 - [Home Assistant script responses](https://www.home-assistant.io/docs/script/#returning-a-response)
 
 ### 3. Use the Device control tool set and limit exposed capabilities

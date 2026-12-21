@@ -2,7 +2,7 @@
 
 **Feature**: [Assistant Task Actions](../spec.md)
 
-The assistant uses eight separate Home Assistant scripts exposed to Assist. Each script calls a named Pyscript service and returns its structured result. The assistant-facing scripts are the public tool surface; the generic `todo_system.request` dispatcher is not exposed as a tool.
+The assistant uses eight separate Home Assistant scripts exposed to Assist. Each script calls a response-capable service in Pyscript's `pyscript` domain and returns its structured result. The assistant-facing scripts are the public tool surface; the existing `pyscript.handle_request` dispatcher is not exposed as a tool.
 
 ## Common Contract
 
@@ -311,11 +311,11 @@ The exposed scripts call these response-capable services. They are implementatio
 
 | Service | Inputs | Result |
 |---|---|---|
-| `todo_system.list_household_members` | None | Structured member-list success/error; never includes raw HA user IDs |
-| `todo_system.search_tasks` | `query`, optional username and reference date | Structured search result, capped at ten candidates |
-| `todo_system.create_task` | The create-task fields above | Structured create success/error |
-| `todo_system.get_due_tasks` | `date` (optional) | Structured due-list success/error |
-| `todo_system.complete_task` | `task_id`, `due_date` | Structured completion success/error |
-| `todo_system.update_task` | The update-task fields above | Structured update success/error; changes only allowlisted supplied fields |
-| `todo_system.delete_task` | `task_id`, `confirmed` | Structured delete success/error; confirmation required |
-| `todo_system.get_task_history` | `task_id`, `limit`, `offset` | Structured completed-history page/error |
+| `pyscript.todo_list_household_members` | None | Structured member-list success/error; never includes raw HA user IDs |
+| `pyscript.todo_search_tasks` | `query`, optional username and reference date | Structured search result, capped at ten candidates |
+| `pyscript.todo_create_task` | The create-task fields above | Structured create success/error |
+| `pyscript.todo_get_due_tasks` | `date` (optional) | Structured due-list success/error |
+| `pyscript.todo_complete_task` | `task_id`, `due_date` | Structured completion success/error |
+| `pyscript.todo_update_task` | The update-task fields above | Structured update success/error; changes only allowlisted supplied fields |
+| `pyscript.todo_delete_task` | `task_id`, `confirmed` | Structured delete success/error; confirmation required |
+| `pyscript.todo_get_task_history` | `task_id`, `limit`, `offset` | Structured completed-history page/error |

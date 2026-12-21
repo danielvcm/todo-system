@@ -3,8 +3,15 @@ import json
 from pathlib import Path
 
 # Default DB path: ha/data/todo.sqlite relative to project root
-HERE = Path(__file__).resolve().parent
-DEFAULT_DB = HERE.parent / "data" / "todo.sqlite"
+try:
+    HERE = Path(__file__).resolve().parent
+except NameError:
+    HERE = Path("/config/pyscript/modules/pyscripts")
+
+if HERE.parent.name == "modules" and HERE.parent.parent.name == "pyscript":
+    DEFAULT_DB = HERE.parents[2] / "data" / "todo.sqlite"
+else:
+    DEFAULT_DB = HERE.parent / "data" / "todo.sqlite"
 
 DB_PATH = Path(os.environ.get("TODO_DB_PATH", DEFAULT_DB)).resolve()
 

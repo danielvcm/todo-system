@@ -1,5 +1,11 @@
 # Quickstart: Validate Assistant Task Actions
 
+## Repository verification result
+
+- **Target:** Home Assistant Core 2026.7 or newer, because this repository does not include a live Home Assistant instance or credentials.
+- **Installed version:** Not verifiable from the repository environment; confirm it in the live instance under Settings > System > Repairs or About before deployment.
+- **Action:** The deployment prerequisite is only satisfied after the installed Core version is 2026.7 or newer and exposes scripts as Assist AI tools.
+
 This guide validates the task tools through the user's existing Home Assistant, Gemini, and Telegram setup. It does not configure a new bot, change the frontend, or move the SQLite database.
 
 ## Prerequisites
@@ -13,11 +19,31 @@ This guide validates the task tools through the user's existing Home Assistant, 
 ## Install the action definitions
 
 1. Back up the Home Assistant configuration and the existing todo-system SQLite file.
-2. Set `HA_CONFIG_DIR` if the Home Assistant config directory is not `/config`, then run `./scripts/deploy_assistant_actions.sh` from the repository root. Confirm that the entry point is installed under `/config/pyscript/`, the task package is importable from `/config/pyscript/modules/`, the existing database path remains unchanged, and the migration gives existing assigned tasks `individual` scope and unassigned tasks `unassigned` scope.
-3. Merge the eight definitions from `ha/assistant_actions.yaml` into the Home Assistant script configuration. Do not replace an existing `scripts.yaml`.
-4. Reload Pyscript and Home Assistant scripts. Confirm the eight services and scripts are available and have the expected descriptions and fields.
+2. Copy `.env.example` to `.env` in the repository root, set `HA_SSH_TARGET` to your SSH destination, and optionally set `HA_CONFIG_DIR`. Then run `./scripts/deploy_assistant_actions.sh`. Confirm that the entry point is installed under `/config/pyscript/`, the task package is importable from `/config/pyscript/modules/pyscripts/`, and the default SQLite path remains `/config/data/todo.sqlite`. If the existing deployment uses `TODO_DB_PATH`, preserve that same value in the Home Assistant process environment.
+3. If `configuration.yaml` uses `script: !include_dir_merge_named scripts/`, copy `ha/assistant_actions.yaml` as-is into `/config/scripts/`. It has the eight script IDs at the top level and intentionally has no enclosing `script:` key. If using a single `scripts.yaml` included under `script:`, add those same top-level entries to that file without an enclosing `script:` key.
+4. Reload Pyscript and Home Assistant scripts. In the current implementation stage, confirm `pyscript.todo_list_household_members`, `pyscript.todo_create_task`, and their corresponding scripts are available. Later story services become available as their implementation phases are completed.
 5. Under **Settings > Automations & scenes > Scripts > [script] > Settings > Voice assistants**, expose only the eight todo-system scripts to Assist.
 6. Verify that the Gemini conversation agent uses **Device control** and can see the eight script tools. Verify the Telegram route uses that same agent.
+
+The `pyscript.todo_*` services are response-only and must be called with a
+`response_variable`. For manual testing and Assist exposure, call the
+corresponding `script.todo_*` wrapper (for example,
+`script.todo_list_household_members`), which captures and returns the service
+response. Calling a raw `pyscript.todo_*` service directly without a response
+variable fails by design.
+
+## Create-task smoke test
+
+After reloading, run `script.todo_list_household_members` from **Developer Tools > Actions** and note one exact username. Then run `script.todo_create_task` first with:
+
+```yaml
+action: script.todo_create_task
+data:
+  title: "Assistant action smoke test"
+  assignment_scope: unassigned
+```
+
+Confirm the script response has `status: ok`, one stable `task_id`, `assignment_scope: unassigned`, and an empty `assignee_usernames` list. Run it again with an individual assignment using a listed username and a valid `due_date`; confirm the returned username and date, and that each invocation created exactly one row. Also test a shared task and a valid recurrence with a `start_due_date` and `recurrence_rule: {"interval_days": 7, "mode": "after_completion"}`. Finally try a nonexistent username, invalid date, and a one-sided due window; each must return `status: error` and leave task count unchanged.
 
 ## Validate the task flows
 

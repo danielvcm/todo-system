@@ -6,8 +6,12 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from .config import DB_PATH
-from ._utils import with_db, safe_json_dumps
+try:
+    from pyscripts.config import DB_PATH
+    from pyscripts._utils import with_db, safe_json_dumps
+except ImportError:
+    from .config import DB_PATH
+    from ._utils import with_db, safe_json_dumps
 
 
 MIGRATIONS = []
@@ -60,6 +64,27 @@ def _migration_1():
 
 
 MIGRATIONS.append(_migration_1())
+
+
+def _migration_2():
+    return (
+        2,
+        """
+        BEGIN;
+        ALTER TABLE tasks ADD COLUMN assignment_scope TEXT NOT NULL DEFAULT 'unassigned';
+        UPDATE tasks
+        SET assignment_scope = 'individual'
+        WHERE assignee_ha_user_id IS NOT NULL;
+        UPDATE tasks
+        SET assignment_scope = 'unassigned'
+        WHERE assignee_ha_user_id IS NULL;
+        INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '2');
+        COMMIT;
+        """,
+    )
+
+
+MIGRATIONS.append(_migration_2())
 
 
 def get_schema_version(conn: sqlite3.Connection) -> int:

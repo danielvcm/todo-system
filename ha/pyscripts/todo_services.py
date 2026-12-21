@@ -5,9 +5,14 @@ that callers (or a Home Assistant integration) can use to invoke actions and
 receive responses via the `emit(event_type, payload)` callback.
 """
 from typing import Any, Callable, Optional
-from .todo_db import run_migrations
-from .recurrence import expand
-from ._utils import with_db, safe_json_loads
+try:
+    from pyscripts.todo_db import run_migrations
+    from pyscripts.recurrence import expand
+    from pyscripts._utils import with_db, safe_json_loads
+except ImportError:
+    from .todo_db import run_migrations
+    from .recurrence import expand
+    from ._utils import with_db, safe_json_loads
 from datetime import datetime
 import json
 import logging
@@ -45,7 +50,7 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
         for row in cur.fetchall():
             occ_id, task_id, due_date, completed_at, data = row
             # fetch task
-            cur.execute("SELECT id, title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks WHERE id = ?", (task_id,))
+            cur.execute("SELECT id, title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks WHERE id = ?", (task_id,))
             trow = cur.fetchone()
             task = None
             if trow:
@@ -53,12 +58,13 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
                     "id": trow[0],
                     "title": trow[1],
                     "description": trow[2],
-                    "assignee_ha_user_id": trow[3],
-                    "due_date": trow[4],
-                    "start_due_date": trow[5],
-                    "end_due_date": trow[6],
-                    "recurrence_rule": trow[7],
-                    "meta": safe_json_loads(trow[8]) if trow[8] else None,
+                    "assignment_scope": trow[3],
+                    "assignee_ha_user_id": trow[4],
+                    "due_date": trow[5],
+                    "start_due_date": trow[6],
+                    "end_due_date": trow[7],
+                    "recurrence_rule": trow[8],
+                    "meta": safe_json_loads(trow[9]) if trow[9] else None,
                 }
             key = (task_id, due_date)
             if key in seen:
@@ -74,20 +80,30 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
 
         # now scan tasks to find implicit occurrences
         cur.execute(
-            "SELECT id, title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks"
+            "SELECT id, title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks"
         )
         for trow in cur.fetchall():
             task = {
                 "id": trow[0],
                 "title": trow[1],
                 "description": trow[2],
-                "assignee_ha_user_id": trow[3],
-                "due_date": trow[4],
-                "start_due_date": trow[5],
-                "end_due_date": trow[6],
-                "recurrence_rule": trow[7],
-                "meta": safe_json_loads(trow[8]) if trow[8] else None,
+                "assignment_scope": trow[3],
+                "assignee_ha_user_id": trow[4],
+                "due_date": trow[5],
+                "start_due_date": trow[6],
+                "end_due_date": trow[7],
+                "recurrence_rule": trow[8],
+                "meta": safe_json_loads(trow[9]) if trow[9] else None,
             }
+            cur.execute(
+                "SELECT due_date, completed_at FROM occurrences "
+                "WHERE task_id = ? AND completed_at IS NOT NULL",
+                (task["id"],),
+            )
+            task["_completion_dates"] = [
+                row[1] or row[0]
+                for row in cur.fetchall()
+            ]
 
             # explicit single due_date
             if task.get("due_date") == date:
@@ -160,6 +176,15 @@ def create_task(task: dict, db_path: Optional[str] = None) -> dict:
     """Insert a new task with basic validation and return created record."""
     if not task.get("title"):
         raise ValueError("title is required")
+    assignment_scope = task.get("assignment_scope")
+    if assignment_scope not in (None, "individual", "shared", "unassigned"):
+        raise ValueError("invalid assignment_scope")
+    if assignment_scope is None:
+        assignment_scope = "individual" if task.get("assignee_ha_user_id") else "unassigned"
+    if assignment_scope == "individual" and not task.get("assignee_ha_user_id"):
+        raise ValueError("individual tasks require an assignee")
+    if assignment_scope in ("shared", "unassigned"):
+        task = {**task, "assignee_ha_user_id": None}
     # validate dates
     _validate_dates(task)
     # validate start <= end when both provided
@@ -180,10 +205,11 @@ def create_task(task: dict, db_path: Optional[str] = None) -> dict:
     with with_db(db_path) as conn:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO tasks(title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta) VALUES(?,?,?,?,?,?,?,?,?)",
             (
                 task.get("title"),
                 task.get("description"),
+                assignment_scope,
                 task.get("assignee_ha_user_id"),
                 task.get("due_date"),
                 task.get("start_due_date"),
@@ -194,7 +220,7 @@ def create_task(task: dict, db_path: Optional[str] = None) -> dict:
         )
         conn.commit()
         task_id = cur.lastrowid
-    return {"created_id": task_id, "task": {**task, "id": task_id}}
+    return {"created_id": task_id, "task": {**task, "id": task_id, "assignment_scope": assignment_scope}}
 
 
 def update_task(task_id: int, fields: dict, db_path: Optional[str] = None) -> dict:

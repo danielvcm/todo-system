@@ -2,9 +2,11 @@
   "name": "todo-system-repo",
   "private": true,
   "scripts": {
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "validate:yaml": "node scripts/validate-yaml.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.49.1"
+    "@playwright/test": "^1.49.1",
+    "yaml": "^2.9.1"
   }
 }

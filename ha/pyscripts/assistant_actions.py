@@ -1,0 +1,249 @@
+"""Typed Pyscript assistant adapters for todo-system actions."""
+from __future__ import annotations
+
+import logging
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+try:
+    from pyscripts.config import DB_PATH
+    from pyscripts.todo_db import run_migrations
+    from pyscripts.todo_services import create_task, list_users
+    from pyscripts._utils import with_db
+    from pyscripts.recurrence import parse_recurrence
+except ImportError:
+    from ha.pyscripts.config import DB_PATH
+    from ha.pyscripts.todo_db import run_migrations
+    from ha.pyscripts.todo_services import create_task, list_users
+    from ha.pyscripts._utils import with_db
+    from ha.pyscripts.recurrence import parse_recurrence
+
+try:
+    import sys
+
+    installed_backend = Path(
+        "/config/horacio_tailored_components/todo_system_backend"
+    )
+    if installed_backend.is_dir() and str(installed_backend) not in sys.path:
+        sys.path.insert(0, str(installed_backend))
+    from todo_system.config import DB_PATH
+except ImportError:
+    pass
+
+logger = logging.getLogger("todo_system.assistant")
+
+
+def ok(data: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "ok", "data": data}
+
+
+def error(message: str) -> dict[str, Any]:
+    return {"status": "error", "error": str(message)}
+
+
+def is_iso_date(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d")
+        return parsed.strftime("%Y-%m-%d") == value
+    except (TypeError, ValueError):
+        return False
+
+
+def validate_positive_interval(value: Any) -> int | None:
+    if type(value) is not int:
+        return None
+    return value if value > 0 else None
+
+
+def validate_task_id(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        task_id = int(value)
+    except (TypeError, ValueError):
+        return None
+    return task_id if task_id > 0 else None
+
+
+def resolve_username_exact(username: str, db_path_or_conn: Any) -> dict[str, Any] | None:
+    if not isinstance(username, str) or not username:
+        return None
+    conn = db_path_or_conn
+    close = False
+    if isinstance(db_path_or_conn, (str, Path)):
+        import sqlite3
+
+        conn = sqlite3.connect(str(db_path_or_conn))
+        close = True
+    try:
+        rows = conn.execute(
+            "SELECT ha_user_id, username FROM users WHERE username = ?",
+            (username,),
+        ).fetchall()
+    finally:
+        if close:
+            conn.close()
+    if len(rows) != 1:
+        return None
+    return {"ha_user_id": rows[0][0], "username": rows[0][1]}
+
+
+def project_assistant_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Remove internal user/task-system IDs from an assistant-facing task."""
+    projected = dict(task)
+    projected.pop("id", None)
+    projected.pop("ha_user_id", None)
+    projected.pop("assignee_ha_user_id", None)
+    return projected
+
+
+def list_household_members(db_path: str | None = None) -> dict[str, Any]:
+    try:
+        effective_db_path = db_path or str(DB_PATH)
+        users = list_users(db_path=effective_db_path).get("users", [])
+        members = [{"username": user["username"]} for user in users if user.get("username")]
+        logger.info("listed household members")
+        return ok({"members": members})
+    except Exception as exc:
+        logger.exception("failed to list household members")
+        return error(f"member retrieval failed: {exc}")
+
+
+def create_assistant_task(
+    fields: dict[str, Any],
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Validate an assistant request and create exactly one task."""
+    try:
+        if not isinstance(fields, dict):
+            raise ValueError("task fields must be an object")
+
+        title = fields.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("title is required and must not be blank")
+        title = title.strip()
+
+        description = fields.get("description")
+        if description is not None and not isinstance(description, str):
+            raise ValueError("description must be text")
+
+        scope = fields.get("assignment_scope", "unassigned")
+        if scope not in ("individual", "shared", "unassigned"):
+            raise ValueError("assignment_scope must be individual, shared, or unassigned")
+        assignee_username = fields.get("assignee_username")
+        assignee_ha_user_id = None
+
+        effective_db_path = db_path or str(DB_PATH)
+        run_migrations(effective_db_path)
+        if scope == "individual":
+            if not isinstance(assignee_username, str) or not assignee_username:
+                raise ValueError("assignee_username is required for individual assignment")
+            with with_db(effective_db_path) as conn:
+                resolved = resolve_username_exact(assignee_username, conn)
+            if resolved is None:
+                raise ValueError("assignee_username must exactly match one current household username")
+            assignee_ha_user_id = resolved["ha_user_id"]
+            usernames = [resolved["username"]]
+        else:
+            if assignee_username is not None:
+                raise ValueError("assignee_username is only valid for individual assignment")
+            if scope == "shared":
+                usernames = [
+                    user["username"]
+                    for user in list_users(effective_db_path)["users"]
+                    if user.get("username")
+                ]
+            else:
+                usernames = []
+
+        due_date = fields.get("due_date")
+        start_due_date = fields.get("start_due_date")
+        end_due_date = fields.get("end_due_date")
+        recurrence_value = fields.get("recurrence_rule")
+        for field_name, value in (
+            ("due_date", due_date),
+            ("start_due_date", start_due_date),
+            ("end_due_date", end_due_date),
+        ):
+            if value is not None and not is_iso_date(value):
+                raise ValueError(f"{field_name} must be a valid ISO date (YYYY-MM-DD)")
+
+        recurrence_rule = None
+        if recurrence_value is not None:
+            if isinstance(recurrence_value, str):
+                try:
+                    recurrence_value = json.loads(recurrence_value)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("recurrence_rule must be a JSON object") from exc
+                if recurrence_value is None:
+                    recurrence_value = None
+            if not isinstance(recurrence_value, dict):
+                if recurrence_value is not None:
+                    raise ValueError("recurrence_rule must be an object")
+            if recurrence_value is None:
+                recurrence_rule = None
+            else:
+                if set(recurrence_value) - {"interval_days", "mode"}:
+                    raise ValueError("recurrence_rule contains unsupported fields")
+                interval = validate_positive_interval(recurrence_value.get("interval_days"))
+                if interval is None:
+                    raise ValueError("recurrence interval_days must be a positive integer")
+                mode = recurrence_value.get("mode", "fixed_interval")
+                if mode not in ("fixed_interval", "after_completion"):
+                    raise ValueError("recurrence mode must be fixed_interval or after_completion")
+                recurrence_rule = {"interval_days": interval, "mode": mode}
+                if not parse_recurrence(recurrence_rule):
+                    raise ValueError("invalid recurrence_rule")
+
+        if due_date is not None:
+            if start_due_date is not None or end_due_date is not None or recurrence_rule is not None:
+                raise ValueError("due_date cannot be combined with a due window or recurrence")
+        elif recurrence_rule is not None:
+            if start_due_date is None or end_due_date is not None:
+                raise ValueError("recurrence requires start_due_date and cannot use end_due_date")
+        elif start_due_date is not None or end_due_date is not None:
+            if start_due_date is None or end_due_date is None:
+                raise ValueError("a due window requires both start_due_date and end_due_date")
+            if start_due_date > end_due_date:
+                raise ValueError("start_due_date must not be after end_due_date")
+
+        result = create_task(
+            {
+                "title": title,
+                "description": description,
+                "assignment_scope": scope,
+                "assignee_ha_user_id": assignee_ha_user_id,
+                "due_date": due_date,
+                "start_due_date": start_due_date,
+                "end_due_date": end_due_date,
+                "recurrence_rule": (
+                    json.dumps(recurrence_rule) if recurrence_rule is not None else None
+                ),
+            },
+            db_path=effective_db_path,
+        )
+        task = result["task"]
+        response_data = {
+            "task_id": result["created_id"],
+            "title": task["title"],
+            "assignment_scope": scope,
+            "assignee_usernames": usernames,
+            "due_date": due_date,
+            "start_due_date": start_due_date,
+            "end_due_date": end_due_date,
+            "recurrence_rule": recurrence_rule,
+        }
+        logger.info(
+            "created assistant task",
+            extra={"task_id": result["created_id"], "assignment_scope": scope},
+        )
+        return ok(response_data)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to create assistant task")
+        return error(f"task creation failed: {exc}")

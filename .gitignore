@@ -1,4 +1,13 @@
 *.pyc
+__pycache__/
 *.sqlite
+*.log
+.env*
+!.env.example
+.ha-sync/
+.venv/
+venv/
 */node_modules/*
 node_modules/*
+dist/
+build/
