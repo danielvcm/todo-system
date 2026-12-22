@@ -6,6 +6,7 @@ import unittest
 from ha.pyscripts.todo_db import run_migrations
 from ha.pyscripts.todo_services import create_task, create_user, list_due
 from ha.pyscripts.assistant_actions import (
+    complete_assistant_task,
     create_assistant_task,
     get_due_assistant_tasks,
 )
@@ -226,6 +227,43 @@ class TestAssistantActionMigration(unittest.TestCase):
         empty = get_due_assistant_tasks("2026-12-25", self.db_path)
         self.assertEqual(empty["status"], "ok")
         self.assertEqual(empty["data"]["occurrences"], [])
+
+    def test_complete_assistant_action_persists_idempotently_and_updates_due_state(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+        task = create_task(
+            {
+                "title": "Shared completion",
+                "assignment_scope": "shared",
+                "due_date": "2026-12-21",
+            },
+            db_path=self.db_path,
+        )
+        task_id = task["created_id"]
+
+        first = complete_assistant_task(task_id, "2026-12-21", self.db_path)
+        second = complete_assistant_task(task_id, "2026-12-21", self.db_path)
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(second["status"], "ok")
+        self.assertEqual(first["data"]["completed_at"], second["data"]["completed_at"])
+
+        conn = sqlite3.connect(self.db_path)
+        rows = conn.execute(
+            "SELECT id, completed_at FROM occurrences "
+            "WHERE task_id = ? AND due_date = ?",
+            (task_id, "2026-12-21"),
+        ).fetchall()
+        conn.close()
+        self.assertEqual(len(rows), 1)
+        self.assertIsNotNone(rows[0][1])
+
+        due = get_due_assistant_tasks("2026-12-21", self.db_path)
+        occurrence = next(
+            item for item in due["data"]["occurrences"] if item["task_id"] == task_id
+        )
+        self.assertTrue(occurrence["completed"])
+        self.assertEqual(occurrence["completed_at"], rows[0][1])
 
 
 if __name__ == "__main__":

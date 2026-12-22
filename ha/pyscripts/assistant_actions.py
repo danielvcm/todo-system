@@ -10,15 +10,25 @@ from typing import Any
 try:
     from pyscripts.config import DB_PATH
     from pyscripts.todo_db import run_migrations
-    from pyscripts.todo_services import create_task, list_due, list_users
+    from pyscripts.todo_services import (
+        complete_occurrence,
+        create_task,
+        list_due,
+        list_users,
+    )
     from pyscripts._utils import with_db
-    from pyscripts.recurrence import parse_recurrence
+    from pyscripts.recurrence import expand, parse_recurrence
 except ImportError:
     from ha.pyscripts.config import DB_PATH
     from ha.pyscripts.todo_db import run_migrations
-    from ha.pyscripts.todo_services import create_task, list_due, list_users
+    from ha.pyscripts.todo_services import (
+        complete_occurrence,
+        create_task,
+        list_due,
+        list_users,
+    )
     from ha.pyscripts._utils import with_db
-    from ha.pyscripts.recurrence import parse_recurrence
+    from ha.pyscripts.recurrence import expand, parse_recurrence
 
 try:
     import sys
@@ -174,6 +184,103 @@ def get_due_assistant_tasks(
     except Exception as exc:
         logger.exception("failed to list due assistant tasks")
         return error(f"task retrieval failed: {exc}")
+
+
+def complete_assistant_task(
+    task_id: Any,
+    due_date: Any,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Validate and complete one applicable task occurrence."""
+    try:
+        effective_db_path = db_path or str(DB_PATH)
+        validated_task_id = validate_task_id(task_id)
+        if validated_task_id is None:
+            raise ValueError("task_id must be a positive integer")
+        if not is_iso_date(due_date):
+            raise ValueError("due_date must be a valid ISO date (YYYY-MM-DD)")
+
+        run_migrations(effective_db_path)
+        with with_db(effective_db_path) as conn:
+            row = conn.execute(
+                "SELECT id, due_date, start_due_date, end_due_date, recurrence_rule "
+                "FROM tasks WHERE id = ?",
+                (validated_task_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("task does not exist")
+
+            completion_rows = conn.execute(
+                "SELECT due_date, completed_at FROM occurrences "
+                "WHERE task_id = ?",
+                (validated_task_id,),
+            ).fetchall()
+
+        task = {
+            "id": row[0],
+            "due_date": row[1],
+            "start_due_date": row[2],
+            "end_due_date": row[3],
+            "recurrence_rule": row[4],
+            "_completion_dates": [
+                completed_at
+                for occurrence_date, completed_at in completion_rows
+                if completed_at is not None
+            ],
+        }
+
+        applicable = False
+        if task["due_date"] == due_date:
+            applicable = True
+        elif task["start_due_date"] and task["end_due_date"]:
+            from datetime import datetime
+
+            start = datetime.strptime(task["start_due_date"], "%Y-%m-%d").date()
+            end = datetime.strptime(task["end_due_date"], "%Y-%m-%d").date()
+            target = datetime.strptime(due_date, "%Y-%m-%d").date()
+            applicable = start <= target <= end
+        elif task["recurrence_rule"]:
+            if expand(task, due_date):
+                applicable = True
+            else:
+                rule = parse_recurrence(task["recurrence_rule"])
+                existing = any(
+                    occurrence_date == due_date and completed_at is not None
+                    for occurrence_date, completed_at in completion_rows
+                )
+                if (
+                    rule
+                    and rule["mode"] == "after_completion"
+                    and existing
+                    and due_date == task["start_due_date"]
+                ):
+                    applicable = True
+
+        if not applicable:
+            raise ValueError("task occurrence is not applicable on the requested due_date")
+
+        result = complete_occurrence(
+            validated_task_id,
+            due_date,
+            db_path=effective_db_path,
+        )
+        completed = result["completed"]
+        response = {
+            "task_id": validated_task_id,
+            "due_date": due_date,
+            "completed": True,
+            "completed_at": completed["completed_at"],
+        }
+        logger.info(
+            "completed assistant task occurrence",
+            extra={"task_id": validated_task_id, "due_date": due_date},
+        )
+        return ok(response)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to complete assistant task occurrence")
+        return error(f"task completion failed: {exc}")
 
 
 def create_assistant_task(

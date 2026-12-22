@@ -2,6 +2,7 @@
 from typing import Any
 
 from pyscripts.assistant_actions import (
+    complete_assistant_task,
     create_assistant_task,
     get_due_assistant_tasks,
     list_household_members,
@@ -44,3 +45,9 @@ def todo_create_task(
 def todo_get_due_tasks(date: str | None = None) -> dict[str, Any]:
     """Retrieve task occurrences for an ISO date or household-local today."""
     return get_due_assistant_tasks(date)
+
+
+@service(supports_response="only")
+def todo_complete_task(task_id: int, due_date: str) -> dict[str, Any]:
+    """Complete one validated applicable task occurrence."""
+    return complete_assistant_task(task_id, due_date)

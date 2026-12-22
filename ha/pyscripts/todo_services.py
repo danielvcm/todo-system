@@ -292,9 +292,11 @@ def complete_occurrence(task_id: int, due_date: str, db_path: Optional[str] = No
 
         if row:
             occ_id = row[0]
-            # update existing
+            # Repeated completion is idempotent and keeps the original timestamp.
             cur.execute(
-                "UPDATE occurrences SET completed_at = ? WHERE id = ?",
+                "UPDATE occurrences "
+                "SET completed_at = COALESCE(completed_at, ?) "
+                "WHERE id = ?",
                 (now, occ_id),
             )
         else:

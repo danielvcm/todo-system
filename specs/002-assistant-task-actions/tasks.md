@@ -126,14 +126,14 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 4
 
-- [ ] T031 [P] [US4] Add completion unit tests for valid IDs, invalid dates, unrelated occurrences, repeated completion, and shared state in `tests/unit/test_assistant_actions.py`
-- [ ] T032 [P] [US4] Add completion integration tests for persisted completion, idempotency, and shared-task behavior in `tests/integration/test_assistant_actions.py`
+- [X] T031 [P] [US4] Add completion unit tests for valid IDs, invalid dates, unrelated occurrences, repeated completion, and shared state in `tests/unit/test_assistant_actions.py`
+- [X] T032 [P] [US4] Add completion integration tests for persisted completion, idempotency, and shared-task behavior in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 4
 
-- [ ] T033 [US4] Implement completion logic in `ha/pyscripts/assistant_actions.py` using `complete_occurrence` and expose it through `pyscript.todo_complete_task` in the thin entry point
-- [ ] T034 [US4] Validate task existence and applicability before creating or completing an occurrence in `ha/pyscripts/assistant_actions.py`
-- [ ] T035 [US4] Define `script.todo_complete_task` with required task ID and due-date fields in `ha/assistant_actions.yaml`
+- [X] T033 [US4] Implement completion logic in `ha/pyscripts/assistant_actions.py` using `complete_occurrence` and expose it through `pyscript.todo_complete_task` in the thin entry point
+- [X] T034 [US4] Validate task existence and applicability before creating or completing an occurrence in `ha/pyscripts/assistant_actions.py`
+- [X] T035 [US4] Define `script.todo_complete_task` with required task ID and due-date fields in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Completion is valid only for an applicable occurrence and repeated completion is idempotent.
 

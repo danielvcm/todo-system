@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ha.pyscripts.assistant_actions import (
+    complete_assistant_task,
     create_assistant_task,
     get_due_assistant_tasks,
     is_iso_date,
@@ -248,6 +249,51 @@ class TestAssistantActionFoundations(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertTrue(is_iso_date(result["data"]["date"]))
         self.assertEqual(result["data"]["occurrences"], [])
+
+    def test_complete_task_validation_repetition_and_shared_state(self):
+        from ha.pyscripts.todo_services import create_task
+
+        task = create_task(
+            {
+                "title": "Complete me",
+                "assignment_scope": "shared",
+                "due_date": "2026-12-21",
+            },
+            db_path=self.db_path,
+        )
+        task_id = task["created_id"]
+
+        for invalid in (
+            {"task_id": 999999, "due_date": "2026-12-21"},
+            {"task_id": task_id, "due_date": "2026-02-30"},
+            {"task_id": task_id, "due_date": "2026-12-22"},
+            {"task_id": "bad", "due_date": "2026-12-21"},
+        ):
+            with self.subTest(invalid=invalid):
+                result = complete_assistant_task(
+                    invalid["task_id"],
+                    invalid["due_date"],
+                    self.db_path,
+                )
+                self.assertEqual(result["status"], "error")
+
+        first = complete_assistant_task(task_id, "2026-12-21", self.db_path)
+        second = complete_assistant_task(task_id, "2026-12-21", self.db_path)
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(second["status"], "ok")
+        self.assertEqual(first["data"]["completed_at"], second["data"]["completed_at"])
+
+        conn = sqlite3.connect(self.db_path)
+        count = conn.execute(
+            "SELECT COUNT(*) FROM occurrences WHERE task_id = ? AND due_date = ?",
+            (task_id, "2026-12-21"),
+        ).fetchone()[0]
+        scope = conn.execute(
+            "SELECT assignment_scope FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 1)
+        self.assertEqual(scope, "shared")
 
     def _task_count(self):
         conn = sqlite3.connect(self.db_path)

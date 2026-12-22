@@ -120,10 +120,10 @@ todo_get_due_tasks:
 
 todo_complete_task:
   alias: Todo - Complete Task
-  description: Complete one identified task occurrence by task ID and due date.
+  description: Complete one applicable task occurrence once by stable task ID and ISO due date. Repeating completion is idempotent.
   fields:
     task_id:
-      description: Stable task ID returned by retrieval or search.
+      description: Required positive integer task ID returned by due-task retrieval or task search.
       required: true
       selector:
         number:
