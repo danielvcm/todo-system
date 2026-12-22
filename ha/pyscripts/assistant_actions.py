@@ -10,13 +10,13 @@ from typing import Any
 try:
     from pyscripts.config import DB_PATH
     from pyscripts.todo_db import run_migrations
-    from pyscripts.todo_services import create_task, list_users
+    from pyscripts.todo_services import create_task, list_due, list_users
     from pyscripts._utils import with_db
     from pyscripts.recurrence import parse_recurrence
 except ImportError:
     from ha.pyscripts.config import DB_PATH
     from ha.pyscripts.todo_db import run_migrations
-    from ha.pyscripts.todo_services import create_task, list_users
+    from ha.pyscripts.todo_services import create_task, list_due, list_users
     from ha.pyscripts._utils import with_db
     from ha.pyscripts.recurrence import parse_recurrence
 
@@ -111,6 +111,69 @@ def list_household_members(db_path: str | None = None) -> dict[str, Any]:
     except Exception as exc:
         logger.exception("failed to list household members")
         return error(f"member retrieval failed: {exc}")
+
+
+def get_due_assistant_tasks(
+    date: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Return due occurrences in the assistant-facing result format."""
+    try:
+        effective_db_path = db_path or str(DB_PATH)
+        query_date = date
+        if query_date is None:
+            query_date = datetime.now().date().isoformat()
+        if not is_iso_date(query_date):
+            raise ValueError("date must be a valid ISO date (YYYY-MM-DD)")
+
+        run_migrations(effective_db_path)
+        due = list_due(query_date, db_path=effective_db_path)
+        users = list_users(db_path=effective_db_path).get("users", [])
+        username_by_ha_id = {
+            user["ha_user_id"]: user["username"]
+            for user in users
+            if user.get("ha_user_id") and user.get("username")
+        }
+        occurrences = []
+        for occurrence in due.get("occurrences", []):
+            task = occurrence.get("task")
+            if not task:
+                continue
+            scope = task.get("assignment_scope") or "unassigned"
+            if scope == "shared":
+                assignee_usernames = sorted(
+                    set(username_by_ha_id.values()),
+                    key=lambda username: username.lower(),
+                )
+            elif scope == "individual":
+                username = username_by_ha_id.get(task.get("assignee_ha_user_id"))
+                assignee_usernames = [username] if username else []
+            else:
+                assignee_usernames = []
+
+            recurrence_rule = parse_recurrence(task.get("recurrence_rule"))
+            occurrences.append({
+                "occurrence_id": occurrence.get("occurrence_id"),
+                "task_id": occurrence["task_id"],
+                "title": task["title"],
+                "description": task.get("description"),
+                "assignment_scope": scope,
+                "assignee_usernames": assignee_usernames,
+                "due_date": occurrence["due_date"],
+                "start_due_date": task.get("start_due_date"),
+                "end_due_date": task.get("end_due_date"),
+                "recurrence_rule": recurrence_rule,
+                "completed": bool(occurrence.get("completed_at")),
+                "completed_at": occurrence.get("completed_at"),
+            })
+
+        logger.info("listed due assistant tasks", extra={"date": query_date})
+        return ok({"date": query_date, "occurrences": occurrences})
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to list due assistant tasks")
+        return error(f"task retrieval failed: {exc}")
 
 
 def create_assistant_task(

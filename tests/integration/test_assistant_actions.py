@@ -5,7 +5,10 @@ import unittest
 
 from ha.pyscripts.todo_db import run_migrations
 from ha.pyscripts.todo_services import create_task, create_user, list_due
-from ha.pyscripts.assistant_actions import create_assistant_task
+from ha.pyscripts.assistant_actions import (
+    create_assistant_task,
+    get_due_assistant_tasks,
+)
 
 
 class TestAssistantActionMigration(unittest.TestCase):
@@ -170,6 +173,59 @@ class TestAssistantActionMigration(unittest.TestCase):
         )
         self.assertEqual(results[4]["data"]["start_due_date"], "2026-12-22")
         self.assertEqual(results[4]["data"]["end_due_date"], "2026-12-24")
+
+    def test_due_assistant_action_returns_all_schedule_forms_and_completion_state(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+
+        one_time = create_task(
+            {"title": "One-time", "assignment_scope": "individual",
+             "assignee_ha_user_id": "ha-alex", "due_date": "2026-12-21"},
+            db_path=self.db_path,
+        )
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO occurrences(task_id, due_date, completed_at) VALUES (?, ?, ?)",
+            (one_time["created_id"], "2026-12-21", "2026-12-21T15:04:05+00:00"),
+        )
+        conn.commit()
+        conn.close()
+        create_task(
+            {"title": "Window", "assignment_scope": "shared",
+             "start_due_date": "2026-12-20", "end_due_date": "2026-12-22"},
+            db_path=self.db_path,
+        )
+        create_task(
+            {"title": "Recurring", "assignment_scope": "unassigned",
+             "start_due_date": "2026-12-07",
+             "recurrence_rule": '{"interval_days": 7, "mode": "fixed_interval"}'},
+            db_path=self.db_path,
+        )
+
+        result = get_due_assistant_tasks("2026-12-21", self.db_path)
+        self.assertEqual(result["status"], "ok")
+        titles = [item["title"] for item in result["data"]["occurrences"]]
+        self.assertEqual(set(titles), {"One-time", "Window", "Recurring"})
+        for occurrence in result["data"]["occurrences"]:
+            self.assertIn("task_id", occurrence)
+            self.assertIn("completed", occurrence)
+            self.assertNotIn("ha_user_id", repr(occurrence))
+            self.assertNotIn("assignee_ha_user_id", repr(occurrence))
+        one_time_result = next(
+            occurrence
+            for occurrence in result["data"]["occurrences"]
+            if occurrence["title"] == "One-time"
+        )
+        self.assertTrue(one_time_result["completed"])
+        self.assertEqual(
+            one_time_result["completed_at"],
+            "2026-12-21T15:04:05+00:00",
+        )
+
+        empty = get_due_assistant_tasks("2026-12-25", self.db_path)
+        self.assertEqual(empty["status"], "ok")
+        self.assertEqual(empty["data"]["occurrences"], [])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ from typing import Any
 
 from pyscripts.assistant_actions import (
     create_assistant_task,
+    get_due_assistant_tasks,
     list_household_members,
 )
 
@@ -37,3 +38,9 @@ def todo_create_task(
             "recurrence_rule": recurrence_rule,
         }
     )
+
+
+@service(supports_response="only")
+def todo_get_due_tasks(date: str | None = None) -> dict[str, Any]:
+    """Retrieve task occurrences for an ISO date or household-local today."""
+    return get_due_assistant_tasks(date)

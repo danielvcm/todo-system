@@ -84,8 +84,8 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 2
 
-- [ ] T021 [P] [US2] Add member-list unit tests covering empty users, normal users, duplicate usernames, and omission of both ID fields in `tests/unit/test_assistant_actions.py`
-- [ ] T022 [P] [US2] Add member-list integration tests against a temporary SQLite database in `tests/integration/test_assistant_actions.py`
+- [X] T021 [P] [US2] Add member-list unit tests covering empty users, normal users, duplicate usernames, and omission of both ID fields in `tests/unit/test_assistant_actions.py`
+- [X] T022 [P] [US2] Add member-list integration tests against a temporary SQLite database in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 2
 
@@ -105,14 +105,14 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 3
 
-- [ ] T026 [P] [US3] Add due-task unit tests for default local dates, single dates, windows, recurrence, completion state, and invalid dates in `tests/unit/test_assistant_actions.py`
-- [ ] T027 [P] [US3] Add due-task integration tests for all schedule forms and empty-date responses in `tests/integration/test_assistant_actions.py`
+- [X] T026 [P] [US3] Add due-task unit tests for default local dates, single dates, windows, recurrence, completion state, and invalid dates in `tests/unit/test_assistant_actions.py`
+- [X] T027 [P] [US3] Add due-task integration tests for all schedule forms and empty-date responses in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 3
 
-- [ ] T028 [US3] Implement due-task logic in `ha/pyscripts/assistant_actions.py` with household-local today defaults and expose it through `pyscript.todo_get_due_tasks` in the thin entry point
-- [ ] T029 [US3] Project due-task results to include stable task IDs, assignment scope, readable usernames, schedule details, and completion state in `ha/pyscripts/assistant_actions.py`
-- [ ] T030 [US3] Define `script.todo_get_due_tasks` with optional ISO date input and returned result descriptions in `ha/assistant_actions.yaml`
+- [X] T028 [US3] Implement due-task logic in `ha/pyscripts/assistant_actions.py` with household-local today defaults and expose it through `pyscript.todo_get_due_tasks` in the thin entry point
+- [X] T029 [US3] Project due-task results to include stable task IDs, assignment scope, readable usernames, schedule details, and completion state in `ha/pyscripts/assistant_actions.py`
+- [X] T030 [US3] Define `script.todo_get_due_tasks` with optional ISO date input and returned result descriptions in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Due-task retrieval matches applicable occurrences and exposes no internal user IDs.
 

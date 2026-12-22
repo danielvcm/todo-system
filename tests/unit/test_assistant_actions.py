@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from ha.pyscripts.assistant_actions import (
     create_assistant_task,
+    get_due_assistant_tasks,
     is_iso_date,
     list_household_members,
     resolve_username_exact,
@@ -194,6 +195,59 @@ class TestAssistantActionFoundations(unittest.TestCase):
                 )
                 self.assertEqual(result["status"], "error")
         self.assertEqual(self._task_count(), 0)
+
+    def test_due_task_retrieval_validates_and_projects_results(self):
+        invalid = get_due_assistant_tasks("2026-02-30", self.db_path)
+        self.assertEqual(invalid["status"], "error")
+
+        from ha.pyscripts.todo_services import create_task
+
+        individual = create_task(
+            {
+                "title": "Individual",
+                "description": "Kitchen",
+                "assignment_scope": "individual",
+                "assignee_ha_user_id": "ha-alex",
+                "due_date": "2026-12-21",
+            },
+            db_path=self.db_path,
+        )
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO occurrences(task_id, due_date, completed_at) VALUES (?, ?, ?)",
+            (individual["created_id"], "2026-12-21", "2026-12-21T15:04:05+00:00"),
+        )
+        conn.commit()
+        conn.close()
+        create_task(
+            {
+                "title": "Shared",
+                "assignment_scope": "shared",
+                "start_due_date": "2026-12-21",
+                "end_due_date": "2026-12-23",
+            },
+            db_path=self.db_path,
+        )
+
+        result = get_due_assistant_tasks("2026-12-21", self.db_path)
+        self.assertEqual(result["status"], "ok")
+        occurrences = result["data"]["occurrences"]
+        self.assertEqual(len(occurrences), 2)
+        individual = next(item for item in occurrences if item["title"] == "Individual")
+        shared = next(item for item in occurrences if item["title"] == "Shared")
+        self.assertEqual(individual["assignee_usernames"], ["alex"])
+        self.assertEqual(individual["completed"], True)
+        self.assertEqual(individual["completed_at"], "2026-12-21T15:04:05+00:00")
+        self.assertEqual(shared["assignment_scope"], "shared")
+        self.assertEqual(shared["assignee_usernames"], ["alex", "sam"])
+        self.assertNotIn("ha_user_id", repr(result))
+        self.assertNotIn('"id"', repr(result))
+
+    def test_due_task_retrieval_supports_default_and_empty_dates(self):
+        result = get_due_assistant_tasks(None, self.db_path)
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(is_iso_date(result["data"]["date"]))
+        self.assertEqual(result["data"]["occurrences"], [])
 
     def _task_count(self):
         conn = sqlite3.connect(self.db_path)
