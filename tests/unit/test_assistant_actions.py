@@ -2,6 +2,7 @@ import sqlite3
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,6 +65,7 @@ class TestAssistantActionFoundations(unittest.TestCase):
 
     def test_positive_interval_validation(self):
         self.assertEqual(validate_positive_interval(7), 7)
+        self.assertEqual(validate_positive_interval(7.0), 7)
         self.assertIsNone(validate_positive_interval(0))
         self.assertIsNone(validate_positive_interval("not-an-int"))
 
@@ -150,6 +152,7 @@ class TestAssistantActionFoundations(unittest.TestCase):
         cases = [
             {"title": "Task", "due_date": "2026-02-30"},
             {"title": "Task", "start_due_date": "2026-01-02"},
+            {"title": "Task", "recurrence_interval_days": 7},
             {
                 "title": "Task",
                 "start_due_date": "2026-01-03",
@@ -165,12 +168,12 @@ class TestAssistantActionFoundations(unittest.TestCase):
                 "title": "Task",
                 "start_due_date": "2026-01-01",
                 "end_due_date": "2026-01-02",
-                "recurrence_rule": {"interval_days": 1},
+                "recurrence_interval_days": 1,
             },
             {
                 "title": "Task",
                 "due_date": "2026-01-01",
-                "recurrence_rule": {"interval_days": 1},
+                "recurrence_interval_days": 1,
             },
         ]
         for fields in cases:
@@ -178,24 +181,58 @@ class TestAssistantActionFoundations(unittest.TestCase):
                 self.assertEqual(create_assistant_task(fields, self.db_path)["status"], "error")
         self.assertEqual(self._task_count(), 0)
 
-    def test_create_validates_recurrence_rule(self):
-        for rule in (
-            {"interval_days": 0},
-            {"interval_days": 2, "mode": "unknown"},
-            {"interval_days": 1.5},
-            "not-json",
-        ):
-            with self.subTest(rule=rule):
+    def test_create_validates_recurrence_fields(self):
+        cases = (
+            {"recurrence_interval_days": 0},
+            {"recurrence_interval_days": 2, "recurrence_mode": "unknown"},
+            {"recurrence_interval_days": 1.5},
+            {"recurrence_mode": "after_completion"},
+        )
+        for fields in cases:
+            with self.subTest(fields=fields):
                 result = create_assistant_task(
                     {
                         "title": "Recurring",
                         "start_due_date": "2026-01-01",
-                        "recurrence_rule": rule,
+                        **fields,
                     },
                     self.db_path,
                 )
                 self.assertEqual(result["status"], "error")
         self.assertEqual(self._task_count(), 0)
+
+    def test_create_accepts_integer_recurrence_interval_rendered_as_text(self):
+        result = create_assistant_task(
+            {
+                "title": "Recurring",
+                "start_due_date": "2026-01-01",
+                "recurrence_interval_days": "7",
+                "recurrence_mode": "after_completion",
+            },
+            self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            result["data"]["recurrence_rule"],
+            {"interval_days": 7, "mode": "after_completion"},
+        )
+
+    def test_create_defaults_recurrence_mode_to_fixed_interval(self):
+        result = create_assistant_task(
+            {
+                "title": "Recurring",
+                "start_due_date": "2026-01-01",
+                "recurrence_interval_days": 7,
+            },
+            self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            result["data"]["recurrence_rule"],
+            {"interval_days": 7, "mode": "fixed_interval"},
+        )
 
     def test_due_task_retrieval_validates_and_projects_results(self):
         invalid = get_due_assistant_tasks("2026-02-30", self.db_path)
@@ -294,6 +331,72 @@ class TestAssistantActionFoundations(unittest.TestCase):
         conn.close()
         self.assertEqual(count, 1)
         self.assertEqual(scope, "shared")
+
+    def test_complete_unscheduled_task_without_date_records_today(self):
+        task = create_assistant_task({"title": "Unscheduled task"}, self.db_path)
+        task_id = task["data"]["task_id"]
+        today = datetime.now().astimezone().date().isoformat()
+
+        result = complete_assistant_task(task_id, db_path=self.db_path)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["data"]["due_date"], today)
+        due = get_due_assistant_tasks(today, self.db_path)
+        occurrence = next(
+            item for item in due["data"]["occurrences"]
+            if item["task_id"] == task_id
+        )
+        self.assertTrue(occurrence["completed"])
+
+    def test_completion_without_date_resolves_current_scheduled_occurrence(self):
+        today = datetime.now().astimezone().date()
+        fixed_start = (today - timedelta(days=7)).isoformat()
+        fixed_task = create_assistant_task(
+            {
+                "title": "Fixed task",
+                "start_due_date": fixed_start,
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "fixed_interval",
+            },
+            self.db_path,
+        )
+        fixed_result = complete_assistant_task(
+            fixed_task["data"]["task_id"],
+            db_path=self.db_path,
+        )
+        self.assertEqual(fixed_result["status"], "ok")
+        self.assertEqual(fixed_result["data"]["due_date"], today.isoformat())
+
+        window_task = create_assistant_task(
+            {
+                "title": "Window task",
+                "start_due_date": (today - timedelta(days=1)).isoformat(),
+                "end_due_date": (today + timedelta(days=1)).isoformat(),
+            },
+            self.db_path,
+        )
+        window_result = complete_assistant_task(
+            window_task["data"]["task_id"],
+            db_path=self.db_path,
+        )
+        self.assertEqual(window_result["status"], "ok")
+        self.assertEqual(window_result["data"]["due_date"], today.isoformat())
+
+        not_due_today = create_assistant_task(
+            {
+                "title": "Not due today",
+                "start_due_date": (today - timedelta(days=1)).isoformat(),
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "fixed_interval",
+            },
+            self.db_path,
+        )
+        result = complete_assistant_task(
+            not_due_today["data"]["task_id"],
+            db_path=self.db_path,
+        )
+        self.assertEqual(result["status"], "error")
+        self.assertIn("due_date is required", result["error"])
 
     def _task_count(self):
         conn = sqlite3.connect(self.db_path)

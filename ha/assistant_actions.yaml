@@ -40,7 +40,10 @@ todo_search_tasks:
 
 todo_create_task:
   alias: Todo - Create Task
-  description: Create one household task with optional assignment and schedule details.
+  description: >-
+    Create one household task. For a recurring task, provide
+    recurrence_interval_days and start_due_date; recurrence_mode selects how
+    the next occurrence is scheduled. The result confirms the task details.
   fields:
     title:
       description: Short task title.
@@ -67,25 +70,48 @@ todo_create_task:
       selector:
         text:
     due_date:
-      description: Optional single due date in YYYY-MM-DD format.
+      description: >-
+        Optional single due date in YYYY-MM-DD format. Do not combine with a
+        due window or recurrence.
       required: false
       selector:
         date:
     start_due_date:
-      description: Optional inclusive due-window start or recurrence start.
+      description: >-
+        Inclusive start of a due window, or the first occurrence date when
+        recurrence_interval_days is supplied. Required for recurrence.
       required: false
       selector:
         date:
     end_due_date:
-      description: Optional inclusive due-window end.
+      description: >-
+        Optional inclusive due-window end. Supply start_due_date too; do not
+        combine with recurrence parameters.
       required: false
       selector:
         date:
-    recurrence_rule:
-      description: Object with positive interval_days and fixed_interval or after_completion mode.
+    recurrence_interval_days:
+      description: >-
+        Optional positive whole number of days between occurrences. Omit for a
+        non-recurring task. Requires start_due_date and cannot be combined with
+        due_date or end_due_date.
       required: false
       selector:
-        object:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    recurrence_mode:
+      description: >-
+        Optional recurrence schedule. fixed_interval (default) keeps dates
+        anchored to start_due_date; after_completion schedules the next date
+        interval_days after completion. Use only with recurrence_interval_days.
+      required: false
+      selector:
+        select:
+          options:
+            - fixed_interval
+            - after_completion
   mode: queued
   sequence:
     - action: pyscript.todo_create_task
@@ -97,7 +123,8 @@ todo_create_task:
         due_date: "{{ due_date | default(none) }}"
         start_due_date: "{{ start_due_date | default(none) }}"
         end_due_date: "{{ end_due_date | default(none) }}"
-        recurrence_rule: "{{ recurrence_rule | default(none) | to_json }}"
+        recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
+        recurrence_mode: "{{ recurrence_mode | default(none) }}"
       response_variable: action_result
     - stop: Return create result
       response_variable: action_result
@@ -120,7 +147,10 @@ todo_get_due_tasks:
 
 todo_complete_task:
   alias: Todo - Complete Task
-  description: Complete one applicable task occurrence once by stable task ID and ISO due date. Repeating completion is idempotent.
+  description: >-
+    Complete one occurrence by task ID. Omit due_date when the schedule
+    identifies one occurrence; provide it when the intended occurrence is
+    ambiguous. Repeating completion is idempotent.
   fields:
     task_id:
       description: Required positive integer task ID returned by due-task retrieval or task search.
@@ -129,13 +159,19 @@ todo_complete_task:
         number:
           mode: box
     due_date:
-      description: ISO YYYY-MM-DD occurrence date.
-      required: true
+      description: >-
+        Optional ISO YYYY-MM-DD date of the occurrence being completed. If
+        omitted, the action infers a unique scheduled occurrence; an unscheduled
+        one-time task is recorded for today. This is not the next recurrence date.
+      required: false
       selector:
         date:
   mode: queued
   sequence:
     - action: pyscript.todo_complete_task
+      data:
+        task_id: "{{ task_id }}"
+        due_date: "{{ due_date | default(none) }}"
       response_variable: action_result
     - stop: Return completion result
       response_variable: action_result
@@ -189,11 +225,32 @@ todo_update_task:
       required: false
       selector:
         date:
-    recurrence_rule:
-      description: Optional recurrence object or explicit clear.
+    recurrence_interval_days:
+      description: >-
+        Optional positive whole number of days between occurrences. If set,
+        recurrence uses this interval; requires a start_due_date if the task
+        does not already have one.
       required: false
       selector:
-        object:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    recurrence_mode:
+      description: >-
+        Optional recurrence schedule: fixed_interval or after_completion.
+        Omit to keep the current mode; requires an existing or supplied interval.
+      required: false
+      selector:
+        select:
+          options:
+            - fixed_interval
+            - after_completion
+    clear_recurrence:
+      description: Set to true to remove the current recurrence.
+      required: false
+      selector:
+        boolean:
   mode: queued
   sequence:
     - action: pyscript.todo_update_task

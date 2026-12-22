@@ -133,9 +133,16 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 - [X] T033 [US4] Implement completion logic in `ha/pyscripts/assistant_actions.py` using `complete_occurrence` and expose it through `pyscript.todo_complete_task` in the thin entry point
 - [X] T034 [US4] Validate task existence and applicability before creating or completing an occurrence in `ha/pyscripts/assistant_actions.py`
-- [X] T035 [US4] Define `script.todo_complete_task` with required task ID and due-date fields in `ha/assistant_actions.yaml`
+- [X] T035 [US4] Define `script.todo_complete_task` with a required task ID and optional due-date field in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Completion is valid only for an applicable occurrence and repeated completion is idempotent.
+
+### Implementation follow-up: Completion-relative recurrence and unscheduled tasks
+
+- [X] T066 [US1] Expose recurrence as separate `recurrence_interval_days` and `recurrence_mode` parameters, and direct the assistant to provide them with the first `start_due_date` in `ha/pyscript/assistant_actions.py` and `ha/assistant_actions.yaml`
+- [X] T067 [US4] Infer the date of a unique scheduled occurrence when omitted, while preserving today's completion date for unscheduled non-recurring tasks, in `ha/pyscripts/assistant_actions.py` and `ha/pyscript/assistant_actions.py`
+- [X] T068 [US4] Keep completion-relative repeats on the same task, derive the next date from the local completion date, and preserve idempotency for completed occurrences in `ha/pyscripts/recurrence.py` and `ha/pyscripts/assistant_actions.py`
+- [X] T069 [P] [US4] Add focused tests for undated non-recurring completion and end-to-end `after_completion` recurrence progression in `tests/unit/test_assistant_actions.py` and `tests/integration/test_assistant_actions.py`
 
 ---
 
@@ -154,7 +161,7 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 - [ ] T038 [US5] Implement update logic in `ha/pyscripts/assistant_actions.py` with allowlisted field and schedule validation, exposed through `pyscript.todo_update_task` in the thin entry point
 - [ ] T039 [US5] Implement explicit null clearing and individual/shared/unassigned assignment transitions in `ha/pyscripts/assistant_actions.py`
-- [ ] T040 [US5] Define `script.todo_update_task` with optional editable fields and conditional username requirements in `ha/assistant_actions.yaml`
+- [ ] T040 [US5] Define `script.todo_update_task` with optional editable fields, separate recurrence interval/mode inputs, explicit recurrence clearing, and conditional username requirements in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Valid updates are atomic and partial; invalid or empty updates preserve the existing task.
 
@@ -227,9 +234,9 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 - [ ] T054 [P] Register all eight named `pyscript.todo_*` services with direct top-level response-capable decorators in the thin entry point `ha/pyscript/assistant_actions.py`
 - [ ] T055 [P] Make script definitions call only their corresponding named Pyscript services and return the service dictionary in `ha/assistant_actions.yaml`
-- [ ] T056 Implement `scripts/deploy_assistant_actions.sh` to deploy the Pyscript entry point and modules under `/config/pyscript/` without moving the SQLite database or building the frontend
+- [X] T056 Implement `scripts/deploy_assistant_actions.sh` to deploy the Pyscript entry point and modules under `/config/pyscript/`, and the script definitions under `/config/scripts/`, without moving the SQLite database or building the frontend
 - [ ] T057 Preserve the existing database path and migration behavior in `scripts/deploy_assistant_actions.sh`
-- [ ] T058 Add deployment verification steps for Pyscript reload, script reload, and Assist exposure in `specs/002-assistant-task-actions/quickstart.md`
+- [X] T058 Add deployment verification steps for Pyscript reload, script reload, and Assist exposure in `specs/002-assistant-task-actions/quickstart.md`
 
 ---
 

@@ -2,6 +2,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 
 from ha.pyscripts.todo_db import run_migrations
 from ha.pyscripts.todo_services import create_task, create_user, list_due
@@ -125,10 +126,8 @@ class TestAssistantActionMigration(unittest.TestCase):
                 "title": "Recurring task",
                 "assignment_scope": "unassigned",
                 "start_due_date": "2026-12-22",
-                "recurrence_rule": {
-                    "interval_days": 7,
-                    "mode": "after_completion",
-                },
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "after_completion",
             },
             {
                 "title": "Window task",
@@ -174,6 +173,26 @@ class TestAssistantActionMigration(unittest.TestCase):
         )
         self.assertEqual(results[4]["data"]["start_due_date"], "2026-12-22")
         self.assertEqual(results[4]["data"]["end_due_date"], "2026-12-24")
+
+    def test_completion_without_date_uses_stored_one_time_due_date(self):
+        task_due_date = (
+            datetime.now().astimezone().date() - timedelta(days=3)
+        ).isoformat()
+        task = create_assistant_task(
+            {
+                "title": "One-time task",
+                "due_date": task_due_date,
+            },
+            self.db_path,
+        )
+
+        result = complete_assistant_task(
+            task["data"]["task_id"],
+            db_path=self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["data"]["due_date"], task_due_date)
 
     def test_due_assistant_action_returns_all_schedule_forms_and_completion_state(self):
         run_migrations(self.db_path)
@@ -264,6 +283,86 @@ class TestAssistantActionMigration(unittest.TestCase):
         )
         self.assertTrue(occurrence["completed"])
         self.assertEqual(occurrence["completed_at"], rows[0][1])
+
+    def test_after_completion_recurrence_continues_one_task_without_next_date(self):
+        start_date = datetime.now().astimezone().date() - timedelta(days=4)
+        created = create_assistant_task(
+            {
+                "title": "Recurring task",
+                "start_due_date": start_date.isoformat(),
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "after_completion",
+            },
+            self.db_path,
+        )
+        self.assertEqual(created["status"], "ok")
+        task_id = created["data"]["task_id"]
+        self.assertEqual(
+            created["data"]["recurrence_rule"],
+            {"interval_days": 7, "mode": "after_completion"},
+        )
+
+        first_due = get_due_assistant_tasks(start_date.isoformat(), self.db_path)
+        self.assertEqual(
+            [item["task_id"] for item in first_due["data"]["occurrences"]],
+            [task_id],
+        )
+        completed = complete_assistant_task(task_id, db_path=self.db_path)
+        self.assertEqual(completed["status"], "ok")
+        self.assertEqual(completed["data"]["due_date"], start_date.isoformat())
+
+        completion_date = datetime.fromisoformat(
+            completed["data"]["completed_at"]
+        ).astimezone().date()
+        next_due_date = (completion_date + timedelta(days=7)).isoformat()
+        next_due = get_due_assistant_tasks(next_due_date, self.db_path)
+        self.assertEqual(
+            [item["task_id"] for item in next_due["data"]["occurrences"]],
+            [task_id],
+        )
+
+        second_completion = complete_assistant_task(
+            task_id, next_due_date, self.db_path
+        )
+        repeated_completion = complete_assistant_task(
+            task_id, next_due_date, self.db_path
+        )
+        self.assertEqual(second_completion["status"], "ok")
+        self.assertEqual(repeated_completion["status"], "ok")
+        self.assertEqual(
+            second_completion["data"]["completed_at"],
+            repeated_completion["data"]["completed_at"],
+        )
+
+        conn = sqlite3.connect(self.db_path)
+        task_count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        occurrence_count = conn.execute(
+            "SELECT COUNT(*) FROM occurrences WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(task_count, 1)
+        self.assertEqual(occurrence_count, 2)
+
+    def test_after_completion_future_occurrence_is_not_inferred_as_due(self):
+        start_date = datetime.now().astimezone().date() + timedelta(days=2)
+        created = create_assistant_task(
+            {
+                "title": "Future recurring task",
+                "start_due_date": start_date.isoformat(),
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "after_completion",
+            },
+            self.db_path,
+        )
+
+        result = complete_assistant_task(
+            created["data"]["task_id"],
+            db_path=self.db_path,
+        )
+
+        self.assertEqual(result["status"], "error")
+        self.assertIn(start_date.isoformat(), result["error"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,12 @@ try:
         list_users,
     )
     from pyscripts._utils import with_db
-    from pyscripts.recurrence import expand, parse_recurrence
+    from pyscripts.recurrence import (
+        expand,
+        local_completion_date,
+        next_after_completion_due_date,
+        parse_recurrence,
+    )
 except ImportError:
     from ha.pyscripts.config import DB_PATH
     from ha.pyscripts.todo_db import run_migrations
@@ -28,7 +33,12 @@ except ImportError:
         list_users,
     )
     from ha.pyscripts._utils import with_db
-    from ha.pyscripts.recurrence import expand, parse_recurrence
+    from ha.pyscripts.recurrence import (
+        expand,
+        local_completion_date,
+        next_after_completion_due_date,
+        parse_recurrence,
+    )
 
 try:
     import sys
@@ -64,6 +74,10 @@ def is_iso_date(value: Any) -> bool:
 
 
 def validate_positive_interval(value: Any) -> int | None:
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    elif isinstance(value, float) and value.is_integer():
+        value = int(value)
     if type(value) is not int:
         return None
     return value if value > 0 else None
@@ -186,9 +200,64 @@ def get_due_assistant_tasks(
         return error(f"task retrieval failed: {exc}")
 
 
+def _infer_completion_due_date(
+    task: dict[str, Any],
+    completion_rows: list[tuple[str, str | None]],
+    today: str,
+) -> str:
+    if task["due_date"]:
+        return task["due_date"]
+
+    if task["recurrence_rule"]:
+        rule = parse_recurrence(task["recurrence_rule"])
+        if rule is None:
+            raise ValueError("task has an invalid recurrence rule")
+        if rule["mode"] == "after_completion":
+            completed_today = [
+                (completed_at, occurrence_date)
+                for occurrence_date, completed_at in completion_rows
+                if completed_at
+                and local_completion_date(completed_at).isoformat() == today
+            ]
+            if completed_today:
+                return max(completed_today)[1]
+
+            next_due_date = next_after_completion_due_date(task)
+            if next_due_date is None:
+                raise ValueError("unable to determine the recurring occurrence date")
+            if next_due_date > today:
+                raise ValueError(
+                    f"the next recurrence is due on {next_due_date}; it is not due yet"
+                )
+            return next_due_date
+
+        if expand(task, today):
+            return today
+        raise ValueError(
+            "due_date is required because no fixed-interval occurrence is due today"
+        )
+
+    if task["start_due_date"] and task["end_due_date"]:
+        if task["start_due_date"] <= today <= task["end_due_date"]:
+            return today
+        raise ValueError(
+            "due_date is required because no due-window occurrence is due today"
+        )
+
+    if not any(
+        (
+            task["start_due_date"],
+            task["end_due_date"],
+        )
+    ):
+        return today
+
+    raise ValueError("unable to determine the task occurrence date")
+
+
 def complete_assistant_task(
     task_id: Any,
-    due_date: Any,
+    due_date: Any = None,
     db_path: str | None = None,
 ) -> dict[str, Any]:
     """Validate and complete one applicable task occurrence."""
@@ -197,7 +266,7 @@ def complete_assistant_task(
         validated_task_id = validate_task_id(task_id)
         if validated_task_id is None:
             raise ValueError("task_id must be a positive integer")
-        if not is_iso_date(due_date):
+        if due_date is not None and not is_iso_date(due_date):
             raise ValueError("due_date must be a valid ISO date (YYYY-MM-DD)")
 
         run_migrations(effective_db_path)
@@ -229,12 +298,20 @@ def complete_assistant_task(
             ],
         }
 
+        if due_date is None:
+            today = datetime.now().date().isoformat()
+            due_date = _infer_completion_due_date(task, completion_rows, today)
+
         applicable = False
-        if task["due_date"] == due_date:
+        already_completed = any(
+            occurrence_date == due_date and completed_at is not None
+            for occurrence_date, completed_at in completion_rows
+        )
+        if already_completed:
+            applicable = True
+        elif task["due_date"] == due_date:
             applicable = True
         elif task["start_due_date"] and task["end_due_date"]:
-            from datetime import datetime
-
             start = datetime.strptime(task["start_due_date"], "%Y-%m-%d").date()
             end = datetime.strptime(task["end_due_date"], "%Y-%m-%d").date()
             target = datetime.strptime(due_date, "%Y-%m-%d").date()
@@ -242,19 +319,15 @@ def complete_assistant_task(
         elif task["recurrence_rule"]:
             if expand(task, due_date):
                 applicable = True
-            else:
-                rule = parse_recurrence(task["recurrence_rule"])
-                existing = any(
-                    occurrence_date == due_date and completed_at is not None
-                    for occurrence_date, completed_at in completion_rows
-                )
-                if (
-                    rule
-                    and rule["mode"] == "after_completion"
-                    and existing
-                    and due_date == task["start_due_date"]
-                ):
-                    applicable = True
+        elif not any(
+            (
+                task["due_date"],
+                task["start_due_date"],
+                task["end_due_date"],
+                task["recurrence_rule"],
+            )
+        ):
+            applicable = True
 
         if not applicable:
             raise ValueError("task occurrence is not applicable on the requested due_date")
@@ -333,7 +406,8 @@ def create_assistant_task(
         due_date = fields.get("due_date")
         start_due_date = fields.get("start_due_date")
         end_due_date = fields.get("end_due_date")
-        recurrence_value = fields.get("recurrence_rule")
+        recurrence_interval_days = fields.get("recurrence_interval_days")
+        recurrence_mode = fields.get("recurrence_mode")
         for field_name, value in (
             ("due_date", due_date),
             ("start_due_date", start_due_date),
@@ -343,31 +417,25 @@ def create_assistant_task(
                 raise ValueError(f"{field_name} must be a valid ISO date (YYYY-MM-DD)")
 
         recurrence_rule = None
-        if recurrence_value is not None:
-            if isinstance(recurrence_value, str):
-                try:
-                    recurrence_value = json.loads(recurrence_value)
-                except json.JSONDecodeError as exc:
-                    raise ValueError("recurrence_rule must be a JSON object") from exc
-                if recurrence_value is None:
-                    recurrence_value = None
-            if not isinstance(recurrence_value, dict):
-                if recurrence_value is not None:
-                    raise ValueError("recurrence_rule must be an object")
-            if recurrence_value is None:
-                recurrence_rule = None
-            else:
-                if set(recurrence_value) - {"interval_days", "mode"}:
-                    raise ValueError("recurrence_rule contains unsupported fields")
-                interval = validate_positive_interval(recurrence_value.get("interval_days"))
-                if interval is None:
-                    raise ValueError("recurrence interval_days must be a positive integer")
-                mode = recurrence_value.get("mode", "fixed_interval")
-                if mode not in ("fixed_interval", "after_completion"):
-                    raise ValueError("recurrence mode must be fixed_interval or after_completion")
-                recurrence_rule = {"interval_days": interval, "mode": mode}
-                if not parse_recurrence(recurrence_rule):
-                    raise ValueError("invalid recurrence_rule")
+        if recurrence_interval_days is None:
+            if recurrence_mode is not None:
+                raise ValueError(
+                    "recurrence_mode requires recurrence_interval_days"
+                )
+        else:
+            interval = validate_positive_interval(recurrence_interval_days)
+            if interval is None:
+                raise ValueError(
+                    "recurrence_interval_days must be a positive integer"
+                )
+            mode = recurrence_mode or "fixed_interval"
+            if mode not in ("fixed_interval", "after_completion"):
+                raise ValueError(
+                    "recurrence_mode must be fixed_interval or after_completion"
+                )
+            recurrence_rule = {"interval_days": interval, "mode": mode}
+            if not parse_recurrence(recurrence_rule):
+                raise ValueError("invalid recurrence rule")
 
         if due_date is not None:
             if start_due_date is not None or end_due_date is not None or recurrence_rule is not None:

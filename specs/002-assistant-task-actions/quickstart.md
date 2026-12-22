@@ -19,8 +19,8 @@ This guide validates the task tools through the user's existing Home Assistant, 
 ## Install the action definitions
 
 1. Back up the Home Assistant configuration and the existing todo-system SQLite file.
-2. Copy `.env.example` to `.env` in the repository root, set `HA_SSH_TARGET` to your SSH destination, and optionally set `HA_CONFIG_DIR`. Then run `./scripts/deploy_assistant_actions.sh`. Confirm that the entry point is installed under `/config/pyscript/`, the task package is importable from `/config/pyscript/modules/pyscripts/`, and the default SQLite path remains `/config/data/todo.sqlite`. If the existing deployment uses `TODO_DB_PATH`, preserve that same value in the Home Assistant process environment.
-3. If `configuration.yaml` uses `script: !include_dir_merge_named scripts/`, copy `ha/assistant_actions.yaml` as-is into `/config/scripts/`. It has the eight script IDs at the top level and intentionally has no enclosing `script:` key. If using a single `scripts.yaml` included under `script:`, add those same top-level entries to that file without an enclosing `script:` key.
+2. Copy `.env.example` to `.env` in the repository root, set `HA_SSH_TARGET` to your SSH destination, and optionally set `HA_CONFIG_DIR`. Then run `./scripts/deploy_assistant_actions.sh`. Confirm that the entry point is installed under `/config/pyscript/`, the task package is importable from `/config/pyscript/modules/pyscripts/`, the script definitions are installed at `/config/scripts/assistant_actions.yaml`, and the default SQLite path remains `/config/data/todo.sqlite`. If the existing deployment uses `TODO_DB_PATH`, preserve that same value in the Home Assistant process environment.
+3. Configure `configuration.yaml` to load the deployed script file with `script: !include_dir_merge_named scripts/`. The deployed file has the eight script IDs at the top level and intentionally has no enclosing `script:` key. If using a single `scripts.yaml` included under `script:`, merge those entries into that file; the deploy helper does not overwrite it.
 4. Reload Pyscript and Home Assistant scripts. In the current implementation stage, confirm `pyscript.todo_list_household_members`, `pyscript.todo_create_task`, and their corresponding scripts are available. Later story services become available as their implementation phases are completed.
 5. Under **Settings > Automations & scenes > Scripts > [script] > Settings > Voice assistants**, expose only the eight todo-system scripts to Assist.
 6. Verify that the Gemini conversation agent uses **Device control** and can see the eight script tools. Verify the Telegram route uses that same agent.
@@ -43,7 +43,7 @@ data:
   assignment_scope: unassigned
 ```
 
-Confirm the script response has `status: ok`, one stable `task_id`, `assignment_scope: unassigned`, and an empty `assignee_usernames` list. Run it again with an individual assignment using a listed username and a valid `due_date`; confirm the returned username and date, and that each invocation created exactly one row. Also test a shared task and a valid recurrence with a `start_due_date` and `recurrence_rule: {"interval_days": 7, "mode": "after_completion"}`. Finally try a nonexistent username, invalid date, and a one-sided due window; each must return `status: error` and leave task count unchanged.
+Confirm the script response has `status: ok`, one stable `task_id`, `assignment_scope: unassigned`, and an empty `assignee_usernames` list. Run it again with an individual assignment using a listed username and a valid `due_date`; confirm the returned username and date, and that each invocation created exactly one row. Also test a shared task and a valid recurrence created once with `start_due_date`, `recurrence_interval_days: 7`, and `recurrence_mode: after_completion`. Completing its first occurrence must expose the next due date automatically, without creating another task or asking for that next date. Finally try a nonexistent username, invalid date, and a one-sided due window; each must return `status: error` and leave task count unchanged.
 
 ## Validate the task flows
 
@@ -59,10 +59,10 @@ Use the actual Home Assistant usernames in the examples.
    - Expected: both usernames are shown as assignees. When either member completes the occurrence, it is shown completed for both.
 5. Request tasks due today, then request them for a date containing a known single-date, interval, and recurring task.
    - Expected: only applicable occurrences are returned, with IDs, readable assignees, and open/completed state. An empty date returns an empty list.
-6. Complete one returned task by task ID and due date, then retrieve that date again.
-   - Expected: the same occurrence is shown completed with a completion timestamp. Repeating the completion does not create another occurrence.
+6. Complete one returned task by task ID, with or without the current occurrence's due date, then retrieve that date again. Also complete an unscheduled, non-recurring task without a date.
+   - Expected: an omitted date is inferred from a unique task schedule; when ambiguous, the action requests a date instead of guessing. An unscheduled task records its completion for today. Repeating the completion does not create another occurrence. The date identifies the occurrence being completed, not a future recurrence.
 7. Try both recurrence modes.
-   - Expected: fixed-interval occurrences remain anchored to the start date regardless of completion. For completion-relative recurrence, no next occurrence is due until the current one is completed, then the next due date is the completion date plus the configured interval.
+   - Expected: fixed-interval occurrences remain anchored to the start date regardless of completion. For completion-relative recurrence, no next occurrence is due until the current one is completed, then the next due date is the household-local completion date plus the configured interval. The same task continues; no new task or manually provided next date is required.
    - Existing recurrence rules without an explicit mode continue using fixed-interval behavior.
 8. Search by a title fragment using different casing, with and without a username filter; also search for no matches and for more than ten matches.
    - Expected: matches are case-insensitive; no matches return an empty list; results never exceed ten, uncompleted tasks rank first, due-date proximity uses the reference date, and overflow sets `truncated`.

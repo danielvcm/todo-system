@@ -62,9 +62,10 @@ Return `status: "error"` if member retrieval fails.
 | `due_date` | date | No | One due date; do not combine with a due window |
 | `start_due_date` | date | No | Inclusive start of the due window; supply with `end_due_date` |
 | `end_due_date` | date | No | Inclusive end of the due window; supply with `start_due_date` |
-| `recurrence_rule` | object | No | Recurrence with positive `interval_days` and optional `mode` of `fixed_interval` or `after_completion`; missing mode means `fixed_interval` |
+| `recurrence_interval_days` | positive integer | No | Interval in days between occurrences. Omit for a non-recurring task. Requires `start_due_date`; do not combine with `due_date` or `end_due_date`. |
+| `recurrence_mode` | string | No | `fixed_interval` or `after_completion`; defaults to `fixed_interval` when an interval is supplied. Requires `recurrence_interval_days`. |
 
-`shared` assigns the task to both current household members. Results identify both members in `assignee_usernames`; an individual task returns one username and an unassigned task returns an empty list. A single due date is for a one-time task. A due window requires both endpoints and cannot be combined with a single due date or recurrence. A recurring task requires `start_due_date` and a recurrence rule; it does not create cloned task rows. For `fixed_interval`, due dates remain anchored to `start_due_date` independent of completion. For `after_completion`, the first occurrence is due at `start_due_date`; after completion, the next is due `interval_days` after that completion's household-local date. Both household members can manage any task regardless of assignment.
+`shared` assigns the task to both current household members. Results identify both members in `assignee_usernames`; an individual task returns one username and an unassigned task returns an empty list. A single due date is for a one-time task. A due window requires both endpoints and cannot be combined with a single due date or recurrence. A recurring task requires `start_due_date` and `recurrence_interval_days`; it does not create cloned task rows. For `fixed_interval`, due dates remain anchored to `start_due_date` independent of completion. For `after_completion`, the first occurrence is due at `start_due_date`; after completion, the next is due `recurrence_interval_days` after that completion's household-local date. Both household members can manage any task regardless of assignment.
 
 ### Success result
 
@@ -140,7 +141,7 @@ Return `status: "error"` for an invalid date or a task retrieval failure.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `task_id` | integer | Yes | Stable identifier returned by due-task retrieval or task search |
-| `due_date` | date | Yes | Date of the occurrence to complete |
+| `due_date` | date | No | Date of the occurrence to complete. If omitted, infer a unique scheduled occurrence; use today's occurrence for fixed-interval or due-window tasks only when one is due today. An unscheduled, non-recurring task is recorded as completed today. This is not the next recurrence date. |
 
 ### Success result
 
@@ -158,7 +159,7 @@ Return `status: "error"` for an invalid date or a task retrieval failure.
 
 ### Errors
 
-Return `status: "error"` if the task does not exist, the date is invalid, or the task is not due on that date. Do not create or complete an unrelated occurrence.
+Return `status: "error"` if the task does not exist, the date is invalid, or the task is not due on that date. If an omitted date cannot identify an occurrence unambiguously, return an error requesting the occurrence date. For an `after_completion` task, completing the current occurrence automatically determines the next due date from its completion date and interval; the assistant does not provide that next date and no additional task is created. Do not create or complete an unrelated occurrence.
 
 ## `script.todo_update_task`
 
@@ -176,9 +177,11 @@ Return `status: "error"` if the task does not exist, the date is invalid, or the
 | `due_date` | date or null | No | New single due date; null clears it |
 | `start_due_date` | date or null | No | New inclusive due-window start; null clears it |
 | `end_due_date` | date or null | No | New inclusive due-window end; null clears it |
-| `recurrence_rule` | object or null | No | New supported recurrence rule; null clears it |
+| `recurrence_interval_days` | positive integer | No | New or changed recurrence interval; requires a start date if one is not already set |
+| `recurrence_mode` | string | No | `fixed_interval` or `after_completion`; omitted mode preserves the current mode, or defaults to `fixed_interval` when adding recurrence |
+| `clear_recurrence` | boolean | No | Set to `true` to clear recurrence; cannot be combined with either recurrence field |
 
-Omitted fields remain unchanged. At least one editable field must be provided. To assign to one member, supply `assignment_scope: individual` and an exact username. To assign to both, supply `assignment_scope: shared`; to remove assignment, supply `assignment_scope: unassigned`. A single due date cannot be combined with a due window or recurrence; a due window requires both endpoints and a start not later than its end. Recurrence requires a start date and a valid recurrence rule. Only documented fields may be updated.
+Omitted fields remain unchanged. At least one editable field must be provided. To assign to one member, supply `assignment_scope: individual` and an exact username. To assign to both, supply `assignment_scope: shared`; to remove assignment, supply `assignment_scope: unassigned`. A single due date cannot be combined with a due window or recurrence; a due window requires both endpoints and a start not later than its end. Supplying `recurrence_mode` without an interval changes the mode of an existing recurrence and is invalid if none exists. Recurrence requires a start date and a positive interval. Only documented fields may be updated.
 
 ### Success result
 
@@ -313,9 +316,9 @@ The exposed scripts call these response-capable services. They are implementatio
 |---|---|---|
 | `pyscript.todo_list_household_members` | None | Structured member-list success/error; never includes raw HA user IDs |
 | `pyscript.todo_search_tasks` | `query`, optional username and reference date | Structured search result, capped at ten candidates |
-| `pyscript.todo_create_task` | The create-task fields above | Structured create success/error |
+| `pyscript.todo_create_task` | The create-task fields above, including separate `recurrence_interval_days` and `recurrence_mode` inputs | Structured create success/error |
 | `pyscript.todo_get_due_tasks` | `date` (optional) | Structured due-list success/error |
-| `pyscript.todo_complete_task` | `task_id`, `due_date` | Structured completion success/error |
+| `pyscript.todo_complete_task` | `task_id`, optional `due_date` | Structured completion success/error; omitted date is inferred when unambiguous |
 | `pyscript.todo_update_task` | The update-task fields above | Structured update success/error; changes only allowlisted supplied fields |
 | `pyscript.todo_delete_task` | `task_id`, `confirmed` | Structured delete success/error; confirmation required |
 | `pyscript.todo_get_task_history` | `task_id`, `limit`, `offset` | Structured completed-history page/error |

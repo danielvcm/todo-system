@@ -24,7 +24,8 @@ def todo_create_task(
     due_date: str | None = None,
     start_due_date: str | None = None,
     end_due_date: str | None = None,
-    recurrence_rule: dict[str, Any] | str | None = None,
+    recurrence_interval_days: int | None = None,
+    recurrence_mode: str | None = None,
 ) -> dict[str, Any]:
     """Create one validated household task."""
     return create_assistant_task(
@@ -36,7 +37,8 @@ def todo_create_task(
             "due_date": due_date,
             "start_due_date": start_due_date,
             "end_due_date": end_due_date,
-            "recurrence_rule": recurrence_rule,
+            "recurrence_interval_days": recurrence_interval_days,
+            "recurrence_mode": recurrence_mode,
         }
     )
 
@@ -48,6 +50,8 @@ def todo_get_due_tasks(date: str | None = None) -> dict[str, Any]:
 
 
 @service(supports_response="only")
-def todo_complete_task(task_id: int, due_date: str) -> dict[str, Any]:
-    """Complete one validated applicable task occurrence."""
+def todo_complete_task(
+    task_id: int, due_date: str | None = None
+) -> dict[str, Any]:
+    """Complete an occurrence; infer its date when the schedule is unambiguous."""
     return complete_assistant_task(task_id, due_date)

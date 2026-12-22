@@ -25,10 +25,10 @@ Once saved, run either deployment with one command from the repository root:
 Install frontend dependencies once after cloning/updating the repository: `cd frontend && npm ci`. Environment variables already set in the shell override values in `.env`. When `HA_SSH_IDENTITY_FILE` is set, the scripts use that key with `IdentitiesOnly=yes`; the key itself never goes into `.env`.
 
 - `deploy_to_ha.sh` builds the frontend locally, then copies the frontend build and legacy Pyscript package. With remote `rsync` available, it removes stale files only inside `/config/www/todo-system/`. If remote `rsync` is unavailable, it falls back to `scp` and leaves older hashed frontend assets in place.
-- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/` and Python modules to `/config/pyscript/modules/pyscripts/`. It does not build the frontend or move the SQLite database.
+- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/`, Python modules to `/config/pyscript/modules/pyscripts/`, and script definitions to `/config/scripts/assistant_actions.yaml`. It does not build the frontend or move the SQLite database.
 - Both scripts require SSH. They use `rsync` over SSH when it is installed locally and remotely; otherwise they use SSH/SCP.
 
-After deploying assistant actions, merge the script definitions from `ha/assistant_actions.yaml` into Home Assistant's script configuration, reload Pyscript and scripts, and expose the desired scripts to Assist. Back up the SQLite file before deploying schema changes.
+Configure `configuration.yaml` with `script: !include_dir_merge_named scripts/` to load the deployed definitions. If using a single `scripts.yaml`, manually merge the definitions from `/config/scripts/assistant_actions.yaml`; the action deploy helper does not overwrite that file. After deploying assistant actions, reload Pyscript and scripts, and expose the desired scripts to Assist. Back up the SQLite file before deploying schema changes.
 
 ## Sync installed Python source for comparison
 

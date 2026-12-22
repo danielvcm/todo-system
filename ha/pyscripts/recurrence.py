@@ -33,6 +33,38 @@ def parse_recurrence(recurrence_json: str | None):
     return {"interval_days": interval, "mode": mode}
 
 
+def local_completion_date(completed_at: str):
+    """Return a completion timestamp's date in the host's local timezone."""
+    parsed = datetime.fromisoformat(completed_at)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.date()
+
+
+def next_after_completion_due_date(task: dict) -> str | None:
+    """Return the sole active due date for an after-completion recurrence."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start = task.get("start_due_date")
+    if not rule or rule["mode"] != "after_completion" or not start:
+        return None
+    try:
+        start_date = datetime.fromisoformat(start).date()
+    except (TypeError, ValueError):
+        return None
+
+    completion_dates = []
+    for completion in task.get("_completion_dates", []):
+        try:
+            completion_dates.append(local_completion_date(completion))
+        except (TypeError, ValueError):
+            continue
+    previous_date = max(completion_dates, default=start_date)
+    interval = rule["interval_days"]
+    if not completion_dates:
+        return start_date.isoformat()
+    return (previous_date + timedelta(days=interval)).isoformat()
+
+
 def expand(task: dict, date: str) -> List[dict]:
     """Return occurrences for the given ISO date string.
 
@@ -64,18 +96,8 @@ def expand(task: dict, date: str) -> List[dict]:
             return out
         start_date = datetime.fromisoformat(start).date()
         if rule["mode"] == "after_completion":
-            completion_dates = []
-            for completion in task.get("_completion_dates", []):
-                try:
-                    completion_dates.append(datetime.fromisoformat(completion).date())
-                except Exception:
-                    continue
-            if not completion_dates:
-                if target == start_date:
-                    out.append({"task_id": task.get("id"), "due_date": date})
-                return out
-            next_due = max(completion_dates) + timedelta(days=interval)
-            if target == next_due:
+            next_due = next_after_completion_due_date(task)
+            if next_due == date:
                 out.append({"task_id": task.get("id"), "due_date": date})
             return out
 
