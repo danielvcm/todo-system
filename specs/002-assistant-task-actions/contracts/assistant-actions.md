@@ -91,7 +91,7 @@ Return `status: "error"` for a missing title, invalid assignment-scope/username 
 
 ## `script.todo_get_due_tasks`
 
-**Purpose**: Retrieve all task occurrences applicable to a requested date. Use today in the household timezone when no date is specified. Include completed occurrences and identify their status.
+**Purpose**: Retrieve uncompleted task occurrences applicable to a requested date. Use today in the household timezone when no date is specified. Completed occurrences are available through the task-history action, not this due-task list.
 
 ### Inputs
 
@@ -126,7 +126,7 @@ Return `status: "error"` for a missing title, invalid assignment-scope/username 
 }
 ```
 
-An empty result is `"occurrences": []`. Returned task IDs must be preserved so the assistant can target a completion request without relying on title matching alone.
+An empty result is `"occurrences": []`, including when all occurrences for that date have already been completed. Every returned occurrence is open (`completed: false`, `completed_at: null`). Returned task IDs must be preserved so the assistant can target a completion request without relying on title matching alone.
 
 ### Errors
 
@@ -179,9 +179,9 @@ Return `status: "error"` if the task does not exist, the date is invalid, or the
 | `end_due_date` | date or null | No | New inclusive due-window end; null clears it |
 | `recurrence_interval_days` | positive integer | No | New or changed recurrence interval; requires a start date if one is not already set |
 | `recurrence_mode` | string | No | `fixed_interval` or `after_completion`; omitted mode preserves the current mode, or defaults to `fixed_interval` when adding recurrence |
-| `clear_recurrence` | boolean | No | Set to `true` to clear recurrence; cannot be combined with either recurrence field |
+| `clear_recurrence` | boolean | No | Set to `true` to stop recurrence. The next pending occurrence becomes a one-time `due_date` and recurrence fields are cleared; an explicitly supplied `due_date` overrides that date. Cannot be combined with recurrence fields. |
 
-Omitted fields remain unchanged. At least one editable field must be provided. To assign to one member, supply `assignment_scope: individual` and an exact username. To assign to both, supply `assignment_scope: shared`; to remove assignment, supply `assignment_scope: unassigned`. A single due date cannot be combined with a due window or recurrence; a due window requires both endpoints and a start not later than its end. Supplying `recurrence_mode` without an interval changes the mode of an existing recurrence and is invalid if none exists. Recurrence requires a start date and a positive interval. Only documented fields may be updated.
+Omitted fields remain unchanged. At least one editable field must be provided. To assign to one member, supply `assignment_scope: individual` and an exact username. To assign to both, supply `assignment_scope: shared`; to remove assignment, supply `assignment_scope: unassigned`. A single due date cannot be combined with a due window or recurrence; a due window requires both endpoints and a start not later than its end. When recurrence is added to a one-time task, its existing `due_date` becomes `start_due_date` if no new start is supplied; if a new `start_due_date` is supplied, that date replaces the old one-time date. In either case `due_date` is cleared as part of the same update. A blank date input is treated as an explicit clear. Clearing recurrence converts the next pending scheduled occurrence to a one-time `due_date`, clears the recurrence rule and start date, and leaves completed occurrence history unchanged; an explicitly supplied due date can replace the pending date. Supplying `recurrence_mode` without an interval changes the mode of an existing recurrence and is invalid if none exists. Recurrence requires a start date and a positive interval. Only documented fields may be updated.
 
 ### Success result
 
@@ -193,6 +193,9 @@ Omitted fields remain unchanged. At least one editable field must be provided. T
     "updated_fields": ["description"],
     "assignment_scope": "individual",
     "title": "Clean the kitchen",
+    "due_date": null,
+    "start_due_date": null,
+    "end_due_date": null,
     "assignee_usernames": ["alex"]
   }
 }

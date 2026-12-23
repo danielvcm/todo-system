@@ -141,6 +141,8 @@ todo_get_due_tasks:
   mode: queued
   sequence:
     - action: pyscript.todo_get_due_tasks
+      data:
+        date: "{{ date | default(none) }}"
       response_variable: action_result
     - stop: Return due tasks
       response_variable: action_result
@@ -211,7 +213,10 @@ todo_update_task:
       selector:
         text:
     due_date:
-      description: Optional single due date.
+      description: >-
+        Optional single due date. When enabling recurrence, omit or clear this
+        field; the existing due date becomes the recurrence start if no new
+        start_due_date is supplied.
       required: false
       selector:
         date:
@@ -247,13 +252,27 @@ todo_update_task:
             - fixed_interval
             - after_completion
     clear_recurrence:
-      description: Set to true to remove the current recurrence.
+      description: >-
+        Set to true to stop recurrence. The next pending occurrence becomes a
+        one-time due_date; completed occurrence history is retained.
       required: false
       selector:
         boolean:
   mode: queued
   sequence:
     - action: pyscript.todo_update_task
+      data:
+        task_id: "{{ task_id }}"
+        title: "{{ title | default(none) }}"
+        description: "{{ description | default(none) }}"
+        assignment_scope: "{{ assignment_scope | default(none) }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        due_date: "{{ due_date | default(none) }}"
+        start_due_date: "{{ start_due_date | default(none) }}"
+        end_due_date: "{{ end_due_date | default(none) }}"
+        recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
+        recurrence_mode: "{{ recurrence_mode | default(none) }}"
+        clear_recurrence: "{{ clear_recurrence | default(false) }}"
       response_variable: action_result
     - stop: Return update result
       response_variable: action_result

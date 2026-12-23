@@ -105,13 +105,13 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 3
 
-- [X] T026 [P] [US3] Add due-task unit tests for default local dates, single dates, windows, recurrence, completion state, and invalid dates in `tests/unit/test_assistant_actions.py`
+- [X] T026 [P] [US3] Add due-task unit tests for default local dates, single dates, windows, recurrence, omission of completed occurrences, and invalid dates in `tests/unit/test_assistant_actions.py`
 - [X] T027 [P] [US3] Add due-task integration tests for all schedule forms and empty-date responses in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 3
 
 - [X] T028 [US3] Implement due-task logic in `ha/pyscripts/assistant_actions.py` with household-local today defaults and expose it through `pyscript.todo_get_due_tasks` in the thin entry point
-- [X] T029 [US3] Project due-task results to include stable task IDs, assignment scope, readable usernames, schedule details, and completion state in `ha/pyscripts/assistant_actions.py`
+- [X] T029 [US3] Project uncompleted due-task results to include stable task IDs, assignment scope, readable usernames, and schedule details in `ha/pyscripts/assistant_actions.py`
 - [X] T030 [US3] Define `script.todo_get_due_tasks` with optional ISO date input and returned result descriptions in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Due-task retrieval matches applicable occurrences and exposes no internal user IDs.
@@ -154,14 +154,14 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 5
 
-- [ ] T036 [P] [US5] Add update unit tests for allowlisted fields, omitted fields, explicit clearing, unknown fields, assignment consistency, and atomic invalid updates in `tests/unit/test_assistant_actions.py`
-- [ ] T037 [P] [US5] Add update integration tests for partial persistence and schedule/assignment transitions in `tests/integration/test_assistant_actions.py`
+- [X] T036 [P] [US5] Add update unit tests for allowlisted fields, omitted fields, explicit clearing, unknown fields, assignment consistency, and atomic invalid updates in `tests/unit/test_assistant_actions.py`
+- [X] T037 [P] [US5] Add update integration tests for partial persistence and schedule/assignment transitions in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 5
 
-- [ ] T038 [US5] Implement update logic in `ha/pyscripts/assistant_actions.py` with allowlisted field and schedule validation, exposed through `pyscript.todo_update_task` in the thin entry point
-- [ ] T039 [US5] Implement explicit null clearing and individual/shared/unassigned assignment transitions in `ha/pyscripts/assistant_actions.py`
-- [ ] T040 [US5] Define `script.todo_update_task` with optional editable fields, separate recurrence interval/mode inputs, explicit recurrence clearing, and conditional username requirements in `ha/assistant_actions.yaml`
+- [X] T038 [US5] Implement update logic in `ha/pyscripts/assistant_actions.py` with allowlisted field and schedule validation, exposed through `pyscript.todo_update_task` in the thin entry point
+- [X] T039 [US5] Implement explicit null clearing and individual/shared/unassigned assignment transitions in `ha/pyscripts/assistant_actions.py`
+- [X] T040 [US5] Define `script.todo_update_task` with optional editable fields, separate recurrence interval/mode inputs, explicit recurrence clearing, and conditional username requirements in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Valid updates are atomic and partial; invalid or empty updates preserve the existing task.
 

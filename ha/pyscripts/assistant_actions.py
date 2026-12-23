@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ try:
         create_task,
         list_due,
         list_users,
+        update_task,
     )
     from pyscripts._utils import with_db
     from pyscripts.recurrence import (
@@ -31,6 +32,7 @@ except ImportError:
         create_task,
         list_due,
         list_users,
+        update_task,
     )
     from ha.pyscripts._utils import with_db
     from ha.pyscripts.recurrence import (
@@ -160,6 +162,8 @@ def get_due_assistant_tasks(
         }
         occurrences = []
         for occurrence in due.get("occurrences", []):
+            if occurrence.get("completed_at"):
+                continue
             task = occurrence.get("task")
             if not task:
                 continue
@@ -253,6 +257,45 @@ def _infer_completion_due_date(
         return today
 
     raise ValueError("unable to determine the task occurrence date")
+
+
+def _next_pending_recurrence_date(
+    task: dict[str, Any],
+    completed_occurrences: list[tuple[str, str]],
+) -> str:
+    """Find the recurrence occurrence to preserve when recurrence is cleared."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start = task.get("start_due_date")
+    if rule is None or not start:
+        raise ValueError("unable to determine the next recurrence date")
+
+    if rule["mode"] == "after_completion":
+        next_date = next_after_completion_due_date(
+            {
+                **task,
+                "_completion_dates": [
+                    completed_at
+                    for _, completed_at in completed_occurrences
+                    if completed_at
+                ],
+            }
+        )
+        if next_date is None:
+            raise ValueError("unable to determine the next recurrence date")
+        return next_date
+
+    try:
+        candidate = datetime.strptime(start, "%Y-%m-%d").date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("recurrence has an invalid start_due_date") from exc
+
+    completed_dates = {due_date for due_date, _ in completed_occurrences}
+    for _ in range(len(completed_dates) + 1):
+        if candidate.isoformat() not in completed_dates:
+            return candidate.isoformat()
+        candidate += timedelta(days=rule["interval_days"])
+
+    raise ValueError("unable to determine the next recurrence date")
 
 
 def complete_assistant_task(
@@ -485,3 +528,324 @@ def create_assistant_task(
     except Exception as exc:
         logger.exception("failed to create assistant task")
         return error(f"task creation failed: {exc}")
+
+
+def update_assistant_task(
+    fields: dict[str, Any],
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Validate and atomically apply a partial task update."""
+    try:
+        if not isinstance(fields, dict):
+            raise ValueError("task fields must be an object")
+
+        allowed = {
+            "task_id",
+            "title",
+            "description",
+            "assignment_scope",
+            "assignee_username",
+            "due_date",
+            "start_due_date",
+            "end_due_date",
+            "recurrence_interval_days",
+            "recurrence_mode",
+            "clear_recurrence",
+        }
+        unknown = sorted(set(fields) - allowed)
+        if unknown:
+            raise ValueError(f"unsupported update field: {unknown[0]}")
+
+        fields = dict(fields)
+        for date_field in ("due_date", "start_due_date", "end_due_date"):
+            if fields.get(date_field) == "":
+                fields[date_field] = None
+
+        validated_task_id = validate_task_id(fields.get("task_id"))
+        if validated_task_id is None:
+            raise ValueError("task_id must be a positive integer")
+
+        editable = set(fields) - {"task_id"}
+        actual_editable = any(
+            key in editable
+            and not (
+                key in (
+                    "assignment_scope",
+                    "assignee_username",
+                    "recurrence_interval_days",
+                    "recurrence_mode",
+                )
+                and fields[key] is None
+            )
+            and not (key == "clear_recurrence" and fields[key] in (None, False))
+            for key in editable
+        )
+        if not actual_editable:
+            raise ValueError("at least one editable field must be provided")
+
+        effective_db_path = db_path or str(DB_PATH)
+        run_migrations(effective_db_path)
+        with with_db(effective_db_path) as conn:
+            row = conn.execute(
+                "SELECT title, description, assignment_scope, assignee_ha_user_id, "
+                "due_date, start_due_date, end_due_date, recurrence_rule "
+                "FROM tasks WHERE id = ?",
+                (validated_task_id,),
+            ).fetchone()
+            completed_occurrences = conn.execute(
+                "SELECT due_date, completed_at FROM occurrences "
+                "WHERE task_id = ? AND completed_at IS NOT NULL",
+                (validated_task_id,),
+            ).fetchall()
+
+        if row is None:
+            raise ValueError("task does not exist")
+
+        title = row[0]
+        description = row[1]
+        scope = row[2] or "unassigned"
+        assignee_ha_user_id = row[3]
+        due_date = row[4]
+        stored_due_date = row[4]
+        start_due_date = row[5]
+        end_due_date = row[6]
+        recurrence_rule = parse_recurrence(row[7])
+
+        persistence_fields: dict[str, Any] = {}
+        updated_fields: list[str] = []
+
+        if "title" in fields:
+            if not isinstance(fields["title"], str) or not fields["title"].strip():
+                raise ValueError("title must be a non-empty string")
+            title = fields["title"].strip()
+            persistence_fields["title"] = title
+            updated_fields.append("title")
+
+        if "description" in fields:
+            if fields["description"] is not None and not isinstance(fields["description"], str):
+                raise ValueError("description must be text")
+            description = fields["description"]
+            persistence_fields["description"] = description
+            updated_fields.append("description")
+
+        supplied_due_date = (
+            fields.get("due_date")
+            if "due_date" in fields and fields["due_date"] is not None
+            else None
+        )
+        if supplied_due_date is not None:
+            if not is_iso_date(supplied_due_date):
+                raise ValueError("due_date must be a valid ISO date (YYYY-MM-DD)")
+            due_date = supplied_due_date
+            persistence_fields["due_date"] = due_date
+            updated_fields.append("due_date")
+        elif "due_date" in fields and fields["due_date"] is None:
+            due_date = None
+            persistence_fields["due_date"] = None
+            updated_fields.append("due_date")
+
+        if "start_due_date" in fields or "end_due_date" in fields:
+            start_value = fields.get("start_due_date")
+            end_value = fields.get("end_due_date")
+            if "start_due_date" in fields and start_value is None:
+                start_due_date = None
+                end_due_date = None
+                persistence_fields["start_due_date"] = None
+                persistence_fields["end_due_date"] = None
+                updated_fields.extend(
+                    ["start_due_date", "end_due_date"]
+                    if "end_due_date" not in fields
+                    else ["start_due_date"]
+                )
+            elif "end_due_date" in fields and end_value is None:
+                start_due_date = None
+                end_due_date = None
+                persistence_fields["start_due_date"] = None
+                persistence_fields["end_due_date"] = None
+                updated_fields.extend(
+                    ["end_due_date", "start_due_date"]
+                    if "start_due_date" not in fields
+                    else ["end_due_date"]
+                )
+            else:
+                if "start_due_date" in fields:
+                    if not is_iso_date(start_value):
+                        raise ValueError("start_due_date must be a valid ISO date (YYYY-MM-DD)")
+                    start_due_date = start_value
+                    persistence_fields["start_due_date"] = start_value
+                    updated_fields.append("start_due_date")
+                if "end_due_date" in fields:
+                    if not is_iso_date(end_value):
+                        raise ValueError("end_due_date must be a valid ISO date (YYYY-MM-DD)")
+                    end_due_date = end_value
+                    persistence_fields["end_due_date"] = end_value
+                    updated_fields.append("end_due_date")
+
+        clear_recurrence = fields.get("clear_recurrence")
+        if clear_recurrence not in (None, False, True):
+            raise ValueError("clear_recurrence must be a boolean")
+        interval_supplied = (
+            "recurrence_interval_days" in fields
+            and fields["recurrence_interval_days"] is not None
+        )
+        mode_supplied = (
+            "recurrence_mode" in fields
+            and fields["recurrence_mode"] is not None
+        )
+        if clear_recurrence is True and (interval_supplied or mode_supplied):
+            raise ValueError(
+                "clear_recurrence cannot be combined with recurrence fields"
+            )
+        if clear_recurrence is True:
+            if recurrence_rule is not None and supplied_due_date is None:
+                due_date = _next_pending_recurrence_date(
+                    {
+                        "start_due_date": start_due_date,
+                        "recurrence_rule": recurrence_rule,
+                    },
+                    completed_occurrences,
+                )
+                persistence_fields["due_date"] = due_date
+                updated_fields.append("due_date")
+            recurrence_rule = None
+            start_due_date = None
+            persistence_fields["recurrence_rule"] = None
+            persistence_fields["start_due_date"] = None
+            updated_fields.append("recurrence_rule")
+        elif interval_supplied or mode_supplied:
+            if interval_supplied:
+                interval = validate_positive_interval(fields["recurrence_interval_days"])
+                if interval is None:
+                    raise ValueError("recurrence_interval_days must be a positive integer")
+            elif recurrence_rule:
+                interval = recurrence_rule["interval_days"]
+            else:
+                raise ValueError("recurrence_mode requires an existing recurrence")
+
+            mode = (
+                fields["recurrence_mode"]
+                if mode_supplied
+                else (
+                    recurrence_rule["mode"]
+                    if recurrence_rule
+                    else "fixed_interval"
+                )
+            )
+            if mode not in ("fixed_interval", "after_completion"):
+                raise ValueError(
+                    "recurrence_mode must be fixed_interval or after_completion"
+                )
+            recurrence_rule = {"interval_days": interval, "mode": mode}
+            if not parse_recurrence(recurrence_rule):
+                raise ValueError("invalid recurrence rule")
+            if supplied_due_date is not None:
+                raise ValueError("due_date cannot be combined with recurrence")
+            if (
+                "start_due_date" not in fields
+                and start_due_date is None
+                and (due_date is not None or stored_due_date is not None)
+            ):
+                start_due_date = due_date or stored_due_date
+                persistence_fields["start_due_date"] = start_due_date
+                updated_fields.append("start_due_date")
+            if due_date is not None or "due_date" in fields:
+                due_date = None
+                persistence_fields["due_date"] = None
+                updated_fields.append("due_date")
+            if start_due_date is None:
+                raise ValueError("recurrence requires a start_due_date")
+            persistence_fields["recurrence_rule"] = json.dumps(recurrence_rule)
+            updated_fields.append("recurrence_rule")
+
+        if "assignment_scope" in fields and fields["assignment_scope"] is not None:
+            scope = fields["assignment_scope"]
+            if scope not in ("individual", "shared", "unassigned"):
+                raise ValueError("assignment_scope must be individual, shared, or unassigned")
+            persistence_fields["assignment_scope"] = scope
+            updated_fields.append("assignment_scope")
+
+            if scope == "individual":
+                username = fields.get("assignee_username")
+                if not isinstance(username, str) or not username:
+                    raise ValueError("assignee_username is required for individual assignment")
+                with with_db(effective_db_path) as conn:
+                    resolved = resolve_username_exact(username, conn)
+                if resolved is None:
+                    raise ValueError(
+                        "assignee_username must exactly match one current household username"
+                    )
+                assignee_ha_user_id = resolved["ha_user_id"]
+                persistence_fields["assignee_ha_user_id"] = assignee_ha_user_id
+                updated_fields.append("assignee_username")
+            else:
+                if fields.get("assignee_username") is not None:
+                    raise ValueError(
+                        "assignee_username is only valid for individual assignment"
+                    )
+                assignee_ha_user_id = None
+                persistence_fields["assignee_ha_user_id"] = None
+        elif "assignee_username" in fields and fields["assignee_username"] is not None:
+            raise ValueError(
+                "assignment_scope is required when changing assignee_username"
+            )
+
+        if due_date is not None:
+            if start_due_date is not None or end_due_date is not None or recurrence_rule is not None:
+                raise ValueError("due_date cannot be combined with a due window or recurrence")
+        elif recurrence_rule is not None:
+            if start_due_date is None or end_due_date is not None:
+                raise ValueError(
+                    "recurrence requires start_due_date and cannot use end_due_date"
+                )
+        elif start_due_date is not None or end_due_date is not None:
+            if start_due_date is None or end_due_date is None:
+                raise ValueError("a due window requires both start_due_date and end_due_date")
+            if start_due_date > end_due_date:
+                raise ValueError("start_due_date must not be after end_due_date")
+
+        if not persistence_fields:
+            raise ValueError("at least one editable field must be provided")
+
+        result = update_task(
+            validated_task_id,
+            persistence_fields,
+            db_path=effective_db_path,
+        )
+
+        users = list_users(db_path=effective_db_path).get("users", [])
+        if scope == "shared":
+            assignee_usernames = sorted(
+                {user["username"] for user in users if user.get("username")},
+                key=lambda username: username.lower(),
+            )
+        elif scope == "individual":
+            assignee_usernames = [
+                user["username"]
+                for user in users
+                if user.get("ha_user_id") == assignee_ha_user_id
+            ]
+        else:
+            assignee_usernames = []
+
+        response = {
+            "task_id": validated_task_id,
+            "updated_fields": list(dict.fromkeys(updated_fields)),
+            "assignment_scope": scope,
+            "title": title,
+            "assignee_usernames": assignee_usernames,
+            "due_date": due_date,
+            "start_due_date": start_due_date,
+            "end_due_date": end_due_date,
+        }
+        if recurrence_rule is not None:
+            response["recurrence_rule"] = recurrence_rule
+        logger.info(
+            "updated assistant task",
+            extra={"task_id": validated_task_id, "updated_fields": updated_fields},
+        )
+        return ok(response)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to update assistant task")
+        return error(f"task update failed: {exc}")

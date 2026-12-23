@@ -79,7 +79,7 @@ Accepts task fields from the user, resolves an optional exact `assignee_username
 
 ### Retrieve Due Tasks
 
-Accepts a local date (default: today), calls the existing due-date logic, and returns occurrences with stable task IDs, readable assignees, schedule details, and completion state. Empty results use an empty occurrence list.
+Accepts a local date (default: today), calls the existing due-date logic, and returns only uncompleted occurrences with stable task IDs, readable assignees, and schedule details. Completed occurrences remain persisted for completion history but are omitted from due-task results. Empty results use an empty occurrence list.
 
 ### Complete Task Occurrence
 
@@ -87,7 +87,7 @@ Accepts a `task_id` and `due_date`, verifies that this occurrence is valid for t
 
 ### Update Task
 
-Accepts a `task_id` and an allowlisted set of optional task fields. Omitted fields remain unchanged; explicit `null` clears a supported optional field. Assignment changes use `assignment_scope`; setting it to `individual` also requires one exact username, while `shared` and `unassigned` clear the individual assignee. The operation must reject an empty update, unknown fields, invalid values, and conflicting or incomplete schedule fields without changing the task. Changing the recurrence rule or start date recalculates future computed occurrences; completed occurrence rows remain unchanged.
+Accepts a `task_id` and an allowlisted set of optional task fields. Omitted fields remain unchanged; explicit `null` clears a supported optional field. Assignment changes use `assignment_scope`; setting it to `individual` also requires one exact username, while `shared` and `unassigned` clear the individual assignee. The operation must reject an empty update, unknown fields, invalid values, and conflicting or incomplete schedule fields without changing the task. Changing the recurrence rule or start date recalculates future computed occurrences; completed occurrence rows remain unchanged. Clearing recurrence converts the next pending scheduled occurrence to a one-time task `due_date`, and clears the recurrence rule and start date.
 
 ### Delete Task
 

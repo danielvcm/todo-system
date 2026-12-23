@@ -45,13 +45,13 @@ As a household member, I want to ask the assistant what chores are due so I can 
 
 **Why this priority**: Retrieval lets household members get useful information from the assistant and verify that tasks were recorded or completed.
 
-**Independent Test**: Ask for tasks due today and for a specified date; verify the returned tasks match the existing task rules and include assignee and completion information.
+**Independent Test**: Ask for tasks due today and for a specified date; verify the returned uncompleted tasks match the existing task rules and include assignee information.
 
 **Acceptance Scenarios**:
 
 1. **Given** tasks with single-date, interval, and recurring schedules, **When** a user asks for tasks due on a date, **Then** the assistant returns only tasks applicable to that date.
 2. **Given** no date is specified, **When** a user asks what is due, **Then** the assistant uses the household's current local date.
-3. **Given** a task occurrence is already completed, **When** it is returned for the requested date, **Then** its completed status is clear; if no tasks apply, the assistant says that none are due.
+3. **Given** a task occurrence is already completed, **When** the user retrieves tasks for that date, **Then** the completed occurrence is omitted from the due-task list; completion history remains available through the task-history action.
 
 ### User Story 4 - Complete a Task Through the Assistant (Priority: P1)
 
@@ -59,14 +59,14 @@ As a household member, I want to tell the assistant that a chore is complete so 
 
 **Why this priority**: Completion is the core follow-through action and should work from the same assistant interface as task creation and retrieval.
 
-**Independent Test**: Complete a specific task occurrence through the assistant, then retrieve tasks for that date and verify that the occurrence is marked complete.
+**Independent Test**: Complete a specific task occurrence through the assistant, then retrieve tasks for that date and verify it is no longer listed as due while its completion remains persisted.
 
 **Acceptance Scenarios**:
 
 1. **Given** a task occurrence that has not been completed, **When** the user asks the assistant to complete that task for its due date, **Then** only that occurrence is marked complete and the assistant confirms the result.
 2. **Given** a task or occurrence that cannot be uniquely identified, **When** the user asks to complete it, **Then** the assistant requests enough detail to identify the intended occurrence and does not complete another task.
 3. **Given** a task occurrence that is already complete, **When** the user asks to complete it again, **Then** it remains completed without creating a duplicate occurrence.
-4. **Given** a shared task occurrence, **When** either household member completes it, **Then** the same occurrence is shown completed for both members.
+4. **Given** a shared task occurrence, **When** either household member completes it, **Then** it is no longer listed as due for either member and its completion remains part of the task's shared history.
 5. **Given** an unscheduled, non-recurring task, **When** the user asks to complete it without providing a date, **Then** the completion is recorded for the household-local current date without asking for a next due date.
 6. **Given** a recurring task created with an `after_completion` rule, **When** the current occurrence is completed, **Then** the next occurrence is calculated automatically from that completion and the same task continues without requiring another task or a manually supplied next date.
 
@@ -151,7 +151,7 @@ As a household member, I want the assistant to find tasks by title so I can iden
 - **FR-003**: The create-task capability MUST accept a title and MUST support the currently available optional task details: description, assignment to an existing household member using a username returned by the member-list capability, shared assignment to both current household members, a single due date or inclusive due window, and recurrence using a positive interval in days plus a recurrence mode. A recurring task MUST receive its recurrence interval at creation and its start date MUST be the first occurrence date.
 - **FR-004**: The create-task capability MUST resolve a supplied username to exactly one current household member. It MUST allow assignment to either household member and MUST reject unknown or ambiguous usernames without guessing.
 - **FR-005**: A successful create-task request MUST create exactly one task and return enough information for the assistant to confirm its title, assignee username, and scheduling details.
-- **FR-006**: The retrieve-tasks capability MUST return task occurrences applicable to a requested date, including their task details, assignment scope, readable assignee username(s), scheduling details, and completion state. If no date is provided, it MUST use the household's current local date. It MUST NOT expose internal task-system IDs or raw Home Assistant user IDs.
+- **FR-006**: The retrieve-tasks capability MUST return only uncompleted task occurrences applicable to a requested date, including their task details, assignment scope, readable assignee username(s), and scheduling details. Completed occurrences MUST be omitted from this due-task list and remain available through task history. If no date is provided, retrieval MUST use the household's current local date. It MUST NOT expose internal task-system IDs or raw Home Assistant user IDs.
 - **FR-007**: The complete-task capability MUST identify the target task occurrence by task and due date, persist its completed state, and return a result that can be clearly confirmed to the user. If the date is omitted, it MUST infer a one-time task's stored due date or the active occurrence for `after_completion` recurrence. For fixed-interval and due-window tasks, it MUST use today's occurrence only when one is due today; otherwise it MUST request a date. An unscheduled, non-recurring task MUST record completion for the household-local current date.
 - **FR-008**: Repeating a completion request MUST NOT create duplicate occurrences or change which task was completed. For an `after_completion` recurrence, completing an occurrence MUST automatically make the next occurrence due at the household-local completion date plus the configured interval; this MUST continue the same task and MUST NOT require the assistant to provide a next due date or create another task.
 - **FR-009**: Missing, invalid, unsupported, or ambiguous inputs MUST produce an explicit, understandable failure or a request for clarification; they MUST NOT be reported as successful or cause an unintended task change.
@@ -176,8 +176,8 @@ As a household member, I want the assistant to find tasks by title so I can iden
 ### Measurable Outcomes
 
 - **SC-001**: In all acceptance tests for the two registered household members, a valid create request results in exactly one task assigned to the requested member, with a confirmation containing the task title and assignee username.
-- **SC-002**: The retrieve action passes 100% of its acceptance tests for single-date tasks, due windows, recurring tasks, completed occurrences, and dates with no tasks.
-- **SC-003**: A completed occurrence is shown as completed in the next retrieval for that date, within 60 seconds of the completion request.
+- **SC-002**: The retrieve action passes 100% of its acceptance tests for single-date tasks, due windows, recurring tasks, omission of completed occurrences, and dates with no uncompleted tasks.
+- **SC-003**: A completed occurrence is omitted from the next due-task retrieval for that date within 60 seconds of the completion request and remains available through task history.
 - **SC-004**: In all invalid or ambiguous-input tests, no unintended task is created or completed, and the assistant receives an explicit failure or clarification request.
 - **SC-005**: For an unambiguous request containing the required details, a household member can find, create, retrieve, complete, update, delete, or inspect a task's completion history through the assistant without opening the web frontend.
 - **SC-006**: The member-list action returns each household member's current username known to the task system and never returns internal task-system IDs or raw Home Assistant user IDs.

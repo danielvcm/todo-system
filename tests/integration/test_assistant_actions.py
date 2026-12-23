@@ -10,6 +10,7 @@ from ha.pyscripts.assistant_actions import (
     complete_assistant_task,
     create_assistant_task,
     get_due_assistant_tasks,
+    update_assistant_task,
 )
 
 
@@ -194,7 +195,7 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["data"]["due_date"], task_due_date)
 
-    def test_due_assistant_action_returns_all_schedule_forms_and_completion_state(self):
+    def test_due_assistant_action_returns_only_uncompleted_schedule_occurrences(self):
         run_migrations(self.db_path)
         create_user("ha-alex", "alex", db_path=self.db_path)
         create_user("ha-sam", "sam", db_path=self.db_path)
@@ -225,23 +226,16 @@ class TestAssistantActionMigration(unittest.TestCase):
 
         result = get_due_assistant_tasks("2026-12-21", self.db_path)
         self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["data"]["date"], "2026-12-21")
         titles = [item["title"] for item in result["data"]["occurrences"]]
-        self.assertEqual(set(titles), {"One-time", "Window", "Recurring"})
+        self.assertEqual(set(titles), {"Window", "Recurring"})
         for occurrence in result["data"]["occurrences"]:
             self.assertIn("task_id", occurrence)
             self.assertIn("completed", occurrence)
+            self.assertFalse(occurrence["completed"])
+            self.assertIsNone(occurrence["completed_at"])
             self.assertNotIn("ha_user_id", repr(occurrence))
             self.assertNotIn("assignee_ha_user_id", repr(occurrence))
-        one_time_result = next(
-            occurrence
-            for occurrence in result["data"]["occurrences"]
-            if occurrence["title"] == "One-time"
-        )
-        self.assertTrue(one_time_result["completed"])
-        self.assertEqual(
-            one_time_result["completed_at"],
-            "2026-12-21T15:04:05+00:00",
-        )
 
         empty = get_due_assistant_tasks("2026-12-25", self.db_path)
         self.assertEqual(empty["status"], "ok")
@@ -278,11 +272,107 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertIsNotNone(rows[0][1])
 
         due = get_due_assistant_tasks("2026-12-21", self.db_path)
-        occurrence = next(
-            item for item in due["data"]["occurrences"] if item["task_id"] == task_id
+        self.assertEqual(
+            [item for item in due["data"]["occurrences"] if item["task_id"] == task_id],
+            [],
         )
-        self.assertTrue(occurrence["completed"])
-        self.assertEqual(occurrence["completed_at"], rows[0][1])
+
+    def test_update_assistant_action_persists_partial_and_assignment_transitions(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+        created = create_assistant_task(
+            {
+                "title": "Before",
+                "description": "unchanged",
+                "assignment_scope": "individual",
+                "assignee_username": "alex",
+                "due_date": "2026-12-21",
+            },
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+
+        individual_to_shared = update_assistant_task(
+            {"task_id": task_id, "assignment_scope": "shared"},
+            self.db_path,
+        )
+        self.assertEqual(individual_to_shared["status"], "ok")
+
+        partial = update_assistant_task(
+            {"task_id": task_id, "title": "After", "description": None},
+            self.db_path,
+        )
+        self.assertEqual(partial["status"], "ok")
+
+        conn = sqlite3.connect(self.db_path)
+        row = conn.execute(
+            "SELECT title, description, assignment_scope, assignee_ha_user_id, due_date "
+            "FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        conn.close()
+        self.assertEqual(
+            row,
+            ("After", None, "shared", None, "2026-12-21"),
+        )
+        self.assertEqual(count, 1)
+
+        invalid = update_assistant_task(
+            {
+                "task_id": task_id,
+                "title": "Must not persist",
+                "start_due_date": "2026-12-22",
+                "end_due_date": "2026-12-20",
+            },
+            self.db_path,
+        )
+        self.assertEqual(invalid["status"], "error")
+
+        conn = sqlite3.connect(self.db_path)
+        title = conn.execute(
+            "SELECT title FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(title, "After")
+
+    def test_update_converts_one_time_due_date_to_recurring_schedule(self):
+        run_migrations(self.db_path)
+        created = create_assistant_task(
+            {"title": "One-time task", "due_date": "2026-12-21"},
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+
+        result = update_assistant_task(
+            {
+                "task_id": task_id,
+                "due_date": "",
+                "start_due_date": "2026-12-23",
+                "recurrence_interval_days": 7,
+                "recurrence_mode": "after_completion",
+            },
+            self.db_path,
+        )
+        self.assertEqual(result["status"], "ok", result)
+        self.assertIsNone(result["data"]["due_date"])
+        self.assertEqual(result["data"]["start_due_date"], "2026-12-23")
+
+        conn = sqlite3.connect(self.db_path)
+        task = conn.execute(
+            "SELECT due_date, start_due_date, recurrence_rule FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        conn.close()
+        self.assertEqual(
+            task,
+            (
+                None,
+                "2026-12-23",
+                '{"interval_days": 7, "mode": "after_completion"}',
+            ),
+        )
 
     def test_after_completion_recurrence_continues_one_task_without_next_date(self):
         start_date = datetime.now().astimezone().date() - timedelta(days=4)
@@ -310,6 +400,11 @@ class TestAssistantActionMigration(unittest.TestCase):
         completed = complete_assistant_task(task_id, db_path=self.db_path)
         self.assertEqual(completed["status"], "ok")
         self.assertEqual(completed["data"]["due_date"], start_date.isoformat())
+        self.assertEqual(
+            get_due_assistant_tasks(start_date.isoformat(), self.db_path)
+            ["data"]["occurrences"],
+            [],
+        )
 
         completion_date = datetime.fromisoformat(
             completed["data"]["completed_at"]
@@ -319,6 +414,14 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertEqual(
             [item["task_id"] for item in next_due["data"]["occurrences"]],
             [task_id],
+        )
+        self.assertEqual(
+            next_due["data"]["occurrences"][0]["due_date"],
+            next_due_date,
+        )
+        self.assertEqual(
+            next_due["data"]["occurrences"][0]["start_due_date"],
+            start_date.isoformat(),
         )
 
         second_completion = complete_assistant_task(

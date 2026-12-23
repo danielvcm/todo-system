@@ -56,14 +56,15 @@ Use the actual Home Assistant usernames in the examples.
 3. Create one task for each household member by username, including a due date or due window.
    - Expected: the assistant uses the exact usernames from the lookup; each task is assigned to the requested member and the response identifies the assignee and schedule.
 4. Create a shared task for both members and retrieve it as each household user.
-   - Expected: both usernames are shown as assignees. When either member completes the occurrence, it is shown completed for both.
+   - Expected: both usernames are shown as assignees. When either member completes the occurrence, it is no longer returned as due for either member; its completion is available in shared task history.
 5. Request tasks due today, then request them for a date containing a known single-date, interval, and recurring task.
-   - Expected: only applicable occurrences are returned, with IDs, readable assignees, and open/completed state. An empty date returns an empty list.
+   - Expected: only applicable uncompleted occurrences are returned, with IDs and readable assignees. An empty date, or a date whose occurrences are all complete, returns an empty list.
 6. Complete one returned task by task ID, with or without the current occurrence's due date, then retrieve that date again. Also complete an unscheduled, non-recurring task without a date.
-   - Expected: an omitted date is inferred from a unique task schedule; when ambiguous, the action requests a date instead of guessing. An unscheduled task records its completion for today. Repeating the completion does not create another occurrence. The date identifies the occurrence being completed, not a future recurrence.
+   - Expected: an omitted date is inferred from a unique task schedule; when ambiguous, the action requests a date instead of guessing. An unscheduled task records its completion for today. Repeating the completion does not create another occurrence. The date identifies the occurrence being completed, not a future recurrence. A completed occurrence no longer appears in due-task retrieval; review it through task history.
 7. Try both recurrence modes.
    - Expected: fixed-interval occurrences remain anchored to the start date regardless of completion. For completion-relative recurrence, no next occurrence is due until the current one is completed, then the next due date is the household-local completion date plus the configured interval. The same task continues; no new task or manually provided next date is required.
    - Existing recurrence rules without an explicit mode continue using fixed-interval behavior.
+   - Clear recurrence from a recurring task. Expected: recurrence stops, the next pending occurrence becomes a one-time due date, and completed occurrence history remains unchanged.
 8. Search by a title fragment using different casing, with and without a username filter; also search for no matches and for more than ten matches.
    - Expected: matches are case-insensitive; no matches return an empty list; results never exceed ten, uncompleted tasks rank first, due-date proximity uses the reference date, and overflow sets `truncated`.
 9. Try an unknown or ambiguous username, invalid date, incomplete due window, and an invalid task/date combination.

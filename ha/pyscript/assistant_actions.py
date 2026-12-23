@@ -6,6 +6,7 @@ from pyscripts.assistant_actions import (
     create_assistant_task,
     get_due_assistant_tasks,
     list_household_members,
+    update_assistant_task,
 )
 
 
@@ -55,3 +56,38 @@ def todo_complete_task(
 ) -> dict[str, Any]:
     """Complete an occurrence; infer its date when the schedule is unambiguous."""
     return complete_assistant_task(task_id, due_date)
+
+
+@service(supports_response="only")
+def todo_update_task(
+    task_id: int,
+    title: str | None = None,
+    description: str | None = None,
+    assignment_scope: str | None = None,
+    assignee_username: str | None = None,
+    due_date: str | None = None,
+    start_due_date: str | None = None,
+    end_due_date: str | None = None,
+    recurrence_interval_days: int | None = None,
+    recurrence_mode: str | None = None,
+    clear_recurrence: bool = False,
+) -> dict[str, Any]:
+    """Apply an allowlisted partial update atomically."""
+    fields: dict[str, Any] = {"task_id": task_id}
+    optional_fields = {
+        "title": title,
+        "description": description,
+        "assignment_scope": assignment_scope,
+        "assignee_username": assignee_username,
+        "due_date": due_date,
+        "start_due_date": start_due_date,
+        "end_due_date": end_due_date,
+        "recurrence_interval_days": recurrence_interval_days,
+        "recurrence_mode": recurrence_mode,
+    }
+    for name, value in optional_fields.items():
+        if value is not None:
+            fields[name] = value
+    if clear_recurrence:
+        fields["clear_recurrence"] = True
+    return update_assistant_task(fields)
