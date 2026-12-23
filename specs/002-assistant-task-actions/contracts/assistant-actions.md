@@ -273,15 +273,18 @@ Return `status: "error"` for an unknown task, a page size outside 1-100, a negat
 
 ## `script.todo_search_tasks`
 
-**Purpose**: Find existing tasks by title so the assistant can identify the correct task before updating, deleting, or reviewing its history. This tool is read-only. Do not use partial-title matches to mutate a task without confirming which result the user means.
+**Purpose**: Find existing tasks by title, household member, or schedule status so the assistant can identify the correct task before updating, deleting, or reviewing its history, or list the unscheduled backlog. This tool is read-only. Do not use partial-title matches to mutate a task without confirming which result the user means.
 
 ### Inputs
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `query` | string | Yes | Title text to match as a case-insensitive substring |
+| `query` | string | Conditional | Title text to match as a case-insensitive substring. May be omitted only when `assignee_username` or `schedule_status: unscheduled` is supplied. If supplied, it must contain non-whitespace text. |
 | `assignee_username` | string | No | Optional case-insensitive exact username filter; shared tasks match either household member |
+| `schedule_status` | string | No | `any` (default) or `unscheduled`; unscheduled means no single due date, due window, or recurrence schedule, independent of assignment |
 | `reference_date` | date | No | Date used to rank due dates; defaults to today in the household timezone |
+
+At least one narrowing criterion is required: `query`, `assignee_username`, or `schedule_status: unscheduled`. `schedule_status: any` and `reference_date` are not narrowing criteria. The query may be omitted when filtering by username alone, by unscheduled status alone, or by both.
 
 ### Success result
 
@@ -305,11 +308,11 @@ Return `status: "error"` for an unknown task, a page size outside 1-100, a negat
 }
 ```
 
-No matches return `"tasks": []` and `truncated: false`. Return at most ten tasks; set `truncated: true` when additional matches exist. `nearest_due_date` is the scheduled occurrence closest to `reference_date`; `completed` is the status of that occurrence, or `false` for an unscheduled task. Sort uncompleted relevant occurrences first, then by absolute distance between the nearest scheduled due date and `reference_date`; tasks without a due date sort after dated tasks within the same completion group. Break remaining ties by `task_id`. The assistant should ask the user to choose if multiple candidates match, and should ask to refine a query when results are truncated.
+No matches return `"tasks": []` and `truncated: false`. Return at most ten tasks; set `truncated: true` when additional matches exist. `nearest_due_date` is the scheduled occurrence closest to `reference_date`, or `null` when the task has no scheduled due date; `completed` is the status of that occurrence, or `false` for an unscheduled task. Sort uncompleted relevant occurrences first, then by absolute distance between the nearest scheduled due date and `reference_date`; tasks without a due date sort after dated tasks within the same completion group. Break remaining ties by `task_id`. The `unscheduled` filter includes all tasks with no single due date, due window, or recurrence schedule, regardless of assignment or occurrence history. A due-window or recurring task remains scheduled even when it has no occurrence due on `reference_date`. The assistant should ask the user to choose if multiple candidates match, and should ask to refine a query when results are truncated.
 
 ### Errors
 
-Return `status: "error"` for an empty query, invalid reference date, invalid username filter, or search failure.
+Return `status: "error"` for a supplied query containing only whitespace, when no narrowing criterion is supplied, an invalid schedule-status value, invalid reference date, invalid username filter, or search failure.
 
 ## Internal Pyscript Services
 
@@ -318,7 +321,7 @@ The exposed scripts call these response-capable services. They are implementatio
 | Service | Inputs | Result |
 |---|---|---|
 | `pyscript.todo_list_household_members` | None | Structured member-list success/error; never includes raw HA user IDs |
-| `pyscript.todo_search_tasks` | `query`, optional username and reference date | Structured search result, capped at ten candidates |
+| `pyscript.todo_search_tasks` | `query` or at least one of username / `unscheduled` schedule filter; optional remaining filters and reference date | Structured search result, capped at ten candidates |
 | `pyscript.todo_create_task` | The create-task fields above, including separate `recurrence_interval_days` and `recurrence_mode` inputs | Structured create success/error |
 | `pyscript.todo_get_due_tasks` | `date` (optional) | Structured due-list success/error |
 | `pyscript.todo_complete_task` | `task_id`, optional `due_date` | Structured completion success/error; omitted date is inferred when unambiguous |

@@ -31,5 +31,7 @@
 
 ## Notes
 
-- This feature includes member discovery, bounded task search, task creation and retrieval, completion, updates, deletion, completed-occurrence history, shared assignments, and both recurrence modes.
+- This feature includes member discovery, bounded title search and unscheduled-task listing, task creation and retrieval, completion, updates, deletion, completed-occurrence history, shared assignments, and both recurrence modes.
+- Search distinguishes unscheduled tasks from unassigned tasks; a title query may be omitted with a username or unscheduled filter, but not with no narrowing criterion.
+- Omitting a date from due-task retrieval continues to mean today.
 - Repairing the frontend, user administration, notifications, and unrelated future capabilities remain out of scope.

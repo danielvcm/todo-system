@@ -207,22 +207,22 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ---
 
-## Phase 10: User Story 8 - Find Existing Tasks (Priority: P2)
+## Phase 10: User Story 8 - Find and List Existing Tasks (Priority: P2)
 
-**Goal**: Find at most ten title matches in deterministic completion/due-date order.
+**Goal**: Find at most ten matching tasks by optional title and schedule filters in deterministic completion/due-date order, including unscheduled tasks without requiring a title query.
 
-**Independent Test**: Search mixed-casing titles with optional username filtering and verify ten-result cap, truncation, ranking, and empty results.
+**Independent Test**: Search mixed-casing titles, list a member's tasks and unscheduled tasks without a title query, and verify that an unfiltered query-less request fails; cover schedule classification, ten-result cap, truncation, ranking, and empty results.
 
 ### Tests for User Story 8
 
-- [ ] T049 [P] [US8] Add search unit tests for case-insensitive title/username matching, no matches, ranking, ten-result cap, and truncation in `tests/unit/test_assistant_actions.py`
-- [ ] T050 [P] [US8] Add search integration tests against temporary SQLite records for shared assignments and stable tie-breaking in `tests/integration/test_assistant_actions.py`
+- [ ] T049 [P] [US8] Add search unit tests for optional/blank title queries, query-less username filtering, rejection without a narrowing criterion, case-insensitive title and username matching, schedule-status validation, unscheduled filtering, no matches, ranking, ten-result cap, and truncation in `tests/unit/test_assistant_actions.py`
+- [ ] T050 [P] [US8] Add search integration tests against temporary SQLite records for query-less username filtering, unscheduled assigned/unassigned tasks, exclusion of due-window and recurring tasks, shared assignments, and stable tie-breaking in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 8
 
-- [ ] T051 [US8] Implement the read-only task-search query in `ha/pyscripts/todo_services.py`
-- [ ] T052 [US8] Implement search adapter logic in `ha/pyscripts/assistant_actions.py` with username filtering, local-date reference, ordering, and truncation, exposed through `pyscript.todo_search_tasks` in the thin entry point
-- [ ] T053 [US8] Define `script.todo_search_tasks` with required query and optional username/reference-date fields in `ha/assistant_actions.yaml`
+- [ ] T051 [US8] Implement the read-only task-search query in `ha/pyscripts/todo_services.py` with optional title and schedule-status filters
+- [ ] T052 [US8] Implement search adapter logic in `ha/pyscripts/assistant_actions.py` with conditional query validation, rejection when no narrowing criterion is supplied, username and schedule-status filtering, local-date reference, ordering, and truncation, exposed through `pyscript.todo_search_tasks` in the thin entry point
+- [ ] T053 [US8] Define `script.todo_search_tasks` with optional query, username, schedule-status, and reference-date fields in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Search is read-only, case-insensitive, capped at ten, and correctly ranked.
 

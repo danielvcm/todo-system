@@ -112,20 +112,24 @@ As a household member, I want to review completed occurrences for a task so I ca
 2. **Given** a task with no completed occurrences, **When** the user requests its history, **Then** the assistant returns an empty history and a total of zero.
 3. **Given** an unknown task ID or invalid pagination values, **When** the user requests history, **Then** the assistant returns an explicit error and no unrelated task history.
 
-### User Story 8 - Find Existing Tasks (Priority: P2)
+### User Story 8 - Find and List Existing Tasks (Priority: P2)
 
-As a household member, I want the assistant to find tasks by title so I can identify an existing task before updating, deleting, or reviewing its history.
+As a household member, I want the assistant to search tasks by title and filters or list tasks using filters alone so I can identify an existing task or review my unscheduled backlog without knowing its title.
 
-**Why this priority**: Task search grounds later operations in real task IDs and avoids requiring users to remember internal identifiers.
+**Why this priority**: Task search grounds later operations in real task IDs and lets household members review tasks by title, member, or schedule status without confusing the unscheduled backlog with tasks due today.
 
-**Independent Test**: Search for a case-insensitive title fragment and verify that matching tasks are returned in the specified order with stable IDs; verify no matches return an empty list and results never exceed ten.
+**Independent Test**: Search for a case-insensitive title fragment, list a member's tasks without a title query, and list unscheduled tasks without a title query; verify filters, stable IDs, empty results, ordering, and the ten-result cap.
 
 **Acceptance Scenarios**:
 
 1. **Given** tasks whose titles match the query with different casing, **When** the assistant searches, **Then** matching is case-insensitive and an optional username filter is also case-insensitive.
-2. **Given** more than ten matching tasks, **When** the assistant searches, **Then** it returns no more than ten, prioritizes uncompleted tasks, orders by proximity of due date to the reference day, and indicates that results were truncated.
-3. **Given** no matching tasks, **When** the assistant searches, **Then** it returns an empty list without treating the result as an error.
-4. **Given** multiple similar matching tasks, **When** the user intends to update or delete one, **Then** the assistant asks the user to select the exact task before acting.
+2. **Given** tasks assigned to a household member, **When** the assistant supplies that member's username without a title query, **Then** it receives that member's tasks, including shared tasks, and no tasks outside the username filter.
+3. **Given** tasks with and without a due-date schedule, **When** the assistant requests unscheduled tasks without supplying a title query, **Then** it receives tasks with no single due date, due window, or recurrence schedule, regardless of assignment, and no scheduled tasks.
+4. **Given** no title query and no username or unscheduled filter is supplied, **When** the assistant searches, **Then** it receives an explicit validation error rather than an arbitrary page of tasks.
+5. **Given** more than ten tasks match the supplied filters, **When** the assistant searches or lists tasks, **Then** it returns no more than ten, prioritizes uncompleted relevant occurrences, orders scheduled tasks by proximity of due date to the reference day, places tasks without a due date after scheduled tasks within the same completion group, and indicates that results were truncated.
+6. **Given** no tasks match the supplied filters, **When** the assistant searches or lists tasks, **Then** it returns an empty list without treating the result as an error.
+7. **Given** multiple similar matching tasks, **When** the user intends to update or delete one, **Then** the assistant asks the user to select the exact task before acting.
+8. **Given** the user asks what is due without specifying a date, **When** the assistant retrieves due tasks, **Then** it returns tasks applicable today and does not substitute the unscheduled backlog.
 
 ### Edge Cases
 
@@ -136,6 +140,11 @@ As a household member, I want the assistant to find tasks by title so I can iden
 - A task ID is not known to the assistant or identifies no current task.
 - A completion-history request exceeds a page boundary or has invalid pagination.
 - A task search has more than ten matches, no date, or no scheduled due date to use for ordering.
+- A task listing omits the title query, filters for unscheduled tasks, and includes tasks with different assignment scopes.
+- A task listing omits the title query and uses only a username filter.
+- A search has no title query and no username or unscheduled filter and must fail rather than list arbitrary tasks.
+- A recurring or due-window task has no occurrence due on the reference date but still has a schedule and must not be classified as unscheduled.
+- An omitted title query and schedule filter match more than ten tasks and require truncation.
 - Multiple tasks have similar titles and the requested task occurrence is ambiguous.
 - The requested date has no applicable tasks.
 - A completion request is repeated or refers to an occurrence that does not exist.
@@ -160,9 +169,10 @@ As a household member, I want the assistant to find tasks by title so I can iden
 - **FR-012**: The update-task capability MUST identify its target by task ID and MUST change only explicitly supplied, supported fields. Omitted fields MUST remain unchanged; optional fields MUST be clearable explicitly, including recurrence through a dedicated clear option. Recurrence interval and mode MUST be provided as separate inputs. Assignment scope and assignee username MUST remain consistent. Invalid fields or values MUST leave the task unchanged.
 - **FR-013**: The delete-task capability MUST identify its target by task ID, verify the task exists, and MUST NOT be called until the assistant has described the task and the deletion of its completion history and received the user's explicit affirmative confirmation. Cancellation or absence of confirmation MUST leave the task unchanged.
 - **FR-014**: The task-history capability MUST identify its target by task ID and return only that task's completed occurrences, including due dates and completion timestamps. It MUST support bounded pagination and MUST NOT expose another task's history.
-- **FR-015**: The task-search capability MUST match title text case-insensitively and MAY filter by household username case-insensitively. No matches MUST return an empty list. It MUST return at most ten tasks, prioritize tasks with uncompleted relevant occurrences, then order by the closest scheduled due date to an optional reference date (default: household-local today), and indicate when results were truncated.
+- **FR-015**: The task-search capability MUST match supplied title text case-insensitively and MAY filter by household username case-insensitively. A supplied title query MUST contain non-whitespace text. When the title query is omitted, at least one narrowing filter MUST be supplied: a household username or `schedule_status: unscheduled`; `schedule_status: any` and `reference_date` do not count as narrowing filters. No matches MUST return an empty list. It MUST return at most ten tasks, prioritize tasks with uncompleted relevant occurrences, then order by the closest scheduled due date to an optional reference date (default: household-local today), place tasks without a due date after scheduled tasks within the same completion group, and indicate when results were truncated.
 - **FR-016**: Recurrence MUST support both fixed intervals anchored to the start date and completion-relative intervals. For completion-relative recurrence, the first occurrence is due on the start date; no subsequent occurrence is due until the current occurrence is completed, after which the next due date is the completion date in the household timezone plus the configured interval.
 - **FR-017**: A task MUST have an explicit assignment scope of `individual`, `shared`, or `unassigned`. `shared` means both current household members; completing a shared occurrence by either member MUST mark that single household occurrence complete for both. `individual` requires one existing household username; `unassigned` has no assignee.
+- **FR-018**: The task-search capability MUST support a schedule-status filter with `any` as the default and `unscheduled` as an option. `unscheduled` MUST return tasks with no single due date, due window, or recurrence schedule, regardless of assignment or occurrence history. An omitted title query MUST be allowed when a username or `schedule_status: unscheduled` filter is supplied, including when both are supplied. A task with a due window or recurrence MUST be considered scheduled even when it has no occurrence due on the reference date. This filter MUST NOT change the date-based retrieval capability, whose omitted date continues to mean the household-local current date.
 
 ### Key Entities
 
@@ -189,6 +199,8 @@ As a household member, I want the assistant to find tasks by title so I can iden
 - **SC-012**: Fixed-interval recurrence remains anchored to its start date; completion-relative recurrence creates no subsequent due occurrence before the current one is completed and schedules the next on the same task after the local completion date plus the configured interval, without requiring a next date from the assistant.
 - **SC-013**: In all accepted undated, non-recurring completion tests, one completed occurrence is recorded for the household-local current date without requesting a future due date.
 - **SC-014**: In all accepted completion tests without a supplied date, one-time and completion-relative tasks resolve to their scheduled occurrence date; fixed-interval and due-window tasks complete only today's occurrence when it is due and otherwise return an explicit request for a date.
+- **SC-015**: In all accepted search tests, an omitted title query with a username filter returns only tasks matching that username, and an omitted title query with the `unscheduled` filter returns only tasks without a single due date, due window, or recurrence schedule, including assigned and unassigned tasks; both results are capped at ten with accurate truncation status.
+- **SC-016**: A search with no title query, username filter, or `unscheduled` filter returns a validation error and does not return an arbitrary task list.
 
 ## Assumptions
 
@@ -200,7 +212,7 @@ As a household member, I want the assistant to find tasks by title so I can iden
 - Both registered household members are authorized to use all assistant task actions for all household tasks.
 - Existing recurrence rules without a `mode` use fixed-interval behavior. Completion-relative recurrence computes the next due date from the prior occurrence's local completion date; it does not create a new task row.
 - A shared assignment applies to both current household members and has one global completion state per occurrence.
-- Task search uses case-insensitive title substring matching, optional username filtering, a maximum of ten results, and due-date proximity to a reference date that defaults to today locally.
+- Task search uses optional case-insensitive title substring matching, optional username and schedule-status filters, a maximum of ten results, and due-date proximity to a reference date that defaults to today locally. A query may be omitted only when at least one narrowing filter is supplied: a username or `schedule_status: unscheduled`. `unscheduled` means no single due date, due window, or recurrence schedule and is independent of assignment.
 - The web frontend is not part of this feature; fixing or redesigning it is deferred.
 - Task IDs from assistant create/retrieve/search results are the target identifiers for update, delete, completion, and history actions. The assistant must ask for clarification rather than infer an ID when the target is unknown.
 - Existing recurrence rules without a `mode` are interpreted as fixed-interval rules for compatibility.
