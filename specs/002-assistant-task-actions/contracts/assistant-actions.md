@@ -273,7 +273,7 @@ Return `status: "error"` for an unknown task, a page size outside 1-100, a negat
 
 ## `script.todo_search_tasks`
 
-**Purpose**: Find existing tasks by title, household member, or schedule status so the assistant can identify the correct task before updating, deleting, or reviewing its history, or list the unscheduled backlog. This tool is read-only. Do not use partial-title matches to mutate a task without confirming which result the user means.
+**Purpose**: Find existing tasks by title, household member, or schedule status. Use it to identify a task before updating, deleting, completing, or reviewing its history, and to answer questions about its assignment or schedule without needing a separate due-task lookup. By default, return tasks with open work; set `include_completed` to also return completed-only tasks and completed-occurrence details for matching tasks. This tool is read-only. Do not use partial-title matches to mutate a task without confirming which result the user means.
 
 ### Inputs
 
@@ -283,8 +283,9 @@ Return `status: "error"` for an unknown task, a page size outside 1-100, a negat
 | `assignee_username` | string | No | Optional case-insensitive exact username filter; shared tasks match either household member |
 | `schedule_status` | string | No | `any` (default) or `unscheduled`; unscheduled means no single due date, due window, or recurrence schedule, independent of assignment |
 | `reference_date` | date | No | Date used to rank due dates; defaults to today in the household timezone |
+| `include_completed` | boolean | No | Defaults to `false`; when `true`, include completed-occurrence details and tasks with no open occurrence, including completed unscheduled tasks |
 
-At least one narrowing criterion is required: `query`, `assignee_username`, or `schedule_status: unscheduled`. `schedule_status: any` and `reference_date` are not narrowing criteria. The query may be omitted when filtering by username alone, by unscheduled status alone, or by both.
+At least one narrowing criterion is required: `query`, `assignee_username`, or `schedule_status: unscheduled`. `schedule_status: any`, `reference_date`, and `include_completed` do not count as narrowing criteria. In particular, setting `schedule_status: any` or `include_completed: true` does not permit a query-less, username-less search unless `schedule_status: unscheduled` is also supplied. The query may be omitted when filtering by username alone, by unscheduled status alone, or by both.
 
 ### Success result
 
@@ -298,21 +299,36 @@ At least one narrowing criterion is required: `query`, `assignee_username`, or `
       {
         "task_id": 42,
         "title": "Clean the kitchen",
+        "description": null,
         "assignment_scope": "shared",
         "assignee_usernames": ["alex", "sam"],
-        "nearest_due_date": "2026-12-21",
-        "completed": false
+        "due_date": null,
+        "start_due_date": "2026-12-21",
+        "end_due_date": null,
+        "recurrence_rule": {
+          "interval_days": 7,
+          "mode": "fixed_interval"
+        },
+        "matched_due_date": "2026-12-21",
+        "completed_occurrence": {
+          "due_date": "2026-12-14",
+          "completed_at": "2026-12-14T15:04:05+00:00"
+        }
       }
     ]
   }
 }
 ```
 
-No matches return `"tasks": []` and `truncated: false`. Return at most ten tasks; set `truncated: true` when additional matches exist. `nearest_due_date` is the scheduled occurrence closest to `reference_date`, or `null` when the task has no scheduled due date; `completed` is the status of that occurrence, or `false` for an unscheduled task. Sort uncompleted relevant occurrences first, then by absolute distance between the nearest scheduled due date and `reference_date`; tasks without a due date sort after dated tasks within the same completion group. Break remaining ties by `task_id`. The `unscheduled` filter includes all tasks with no single due date, due window, or recurrence schedule, regardless of assignment or occurrence history. A due-window or recurring task remains scheduled even when it has no occurrence due on `reference_date`. The assistant should ask the user to choose if multiple candidates match, and should ask to refine a query when results are truncated.
+Each result includes the task's readable details and full schedule configuration (`due_date`, `start_due_date`, `end_due_date`, and `recurrence_rule`) so the assistant can answer task questions, such as the recurrence rule, from the search result alone. By default, include scheduled tasks that have an open occurrence and unscheduled tasks with no completed occurrence. A scheduled occurrence is open when it has not been completed; its due date may be in the past, so overdue work remains searchable. `matched_due_date` is the scheduled date of the open occurrence closest to `reference_date`, or `null` when the task has no open scheduled occurrence. If two open scheduled dates are equally close, select the earlier date.
+
+When `include_completed` is true, include `completed_occurrence` as the completed occurrence whose due date is closest to `reference_date`, for any matching task with completed occurrences, whether or not it also has open work. Use the earlier due date to break ties. The object has `due_date` and `completed_at`; use `null` when no completed occurrence is available or `include_completed` is false. A completed unscheduled task has `matched_due_date: null`; its `completed_occurrence` describes the recorded completion nearest to `reference_date`.
+
+No matches return `"tasks": []` and `truncated: false`. Return at most ten tasks; set `truncated: true` when additional tasks match the supplied filters. Sort tasks with open work first. Within each group, sort dated results by the absolute distance between the applicable date (`matched_due_date` for open work or `completed_occurrence.due_date` for completed-only work) and `reference_date`; undated tasks sort after dated tasks in the same group. Break remaining ties by `task_id`. The `unscheduled` filter classifies tasks with no single due date, due window, or recurrence schedule independently of assignment or occurrence history; `include_completed` controls whether completed unscheduled tasks are returned. A due-window or recurring task remains scheduled even when it has no occurrence due on `reference_date`. The assistant should ask the user to choose if multiple candidates match, and should ask to refine a query when results are truncated.
 
 ### Errors
 
-Return `status: "error"` for a supplied query containing only whitespace, when no narrowing criterion is supplied, an invalid schedule-status value, invalid reference date, invalid username filter, or search failure.
+Return `status: "error"` for a supplied query containing only whitespace, when no narrowing criterion is supplied, an invalid schedule-status value, invalid reference date, invalid username filter, a non-boolean `include_completed` value, or search failure.
 
 ## Internal Pyscript Services
 
@@ -321,7 +337,7 @@ The exposed scripts call these response-capable services. They are implementatio
 | Service | Inputs | Result |
 |---|---|---|
 | `pyscript.todo_list_household_members` | None | Structured member-list success/error; never includes raw HA user IDs |
-| `pyscript.todo_search_tasks` | `query` or at least one of username / `unscheduled` schedule filter; optional remaining filters and reference date | Structured search result, capped at ten candidates |
+| `pyscript.todo_search_tasks` | `query` or at least one of username / `unscheduled` schedule filter; optional remaining filters, reference date, and `include_completed` | Structured search result, capped at ten candidates |
 | `pyscript.todo_create_task` | The create-task fields above, including separate `recurrence_interval_days` and `recurrence_mode` inputs | Structured create success/error |
 | `pyscript.todo_get_due_tasks` | `date` (optional) | Structured due-list success/error |
 | `pyscript.todo_complete_task` | `task_id`, optional `due_date` | Structured completion success/error; omitted date is inferred when unambiguous |

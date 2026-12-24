@@ -13,6 +13,7 @@ from ha.pyscripts.assistant_actions import (
     is_iso_date,
     list_household_members,
     resolve_username_exact,
+    search_assistant_tasks,
     update_assistant_task,
     validate_positive_interval,
 )
@@ -645,6 +646,209 @@ class TestAssistantActionFoundations(unittest.TestCase):
         count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         conn.close()
         return count
+
+    def test_search_validation_and_optional_narrowing(self):
+        for fields in (
+            {},
+            {"query": "   ", "schedule_status": "any"},
+            {"query": "milk", "schedule_status": "unknown"},
+            {"assignee_username": "missing"},
+            {"reference_date": "2026-02-30"},
+            {"include_completed": True},
+            {"query": "milk", "include_completed": "true"},
+        ):
+            with self.subTest(fields=fields):
+                result = search_assistant_tasks(fields, self.db_path)
+                self.assertEqual(result["status"], "error")
+
+        queryless_username = search_assistant_tasks(
+            {"assignee_username": "ALEX"}, self.db_path
+        )
+        self.assertEqual(queryless_username["status"], "ok")
+
+        queryless_unscheduled = search_assistant_tasks(
+            {"schedule_status": "unscheduled"}, self.db_path
+        )
+        self.assertEqual(queryless_unscheduled["status"], "ok")
+
+    def test_search_case_insensitive_title_username_ranking_and_cap(self):
+        for index in range(12):
+            create_assistant_task(
+                {
+                    "title": f"Clean room {index}",
+                    "assignment_scope": "individual",
+                    "assignee_username": "alex",
+                    "due_date": f"2026-12-{21 + (index % 10):02d}",
+                },
+                self.db_path,
+            )
+        create_assistant_task(
+            {"title": "Unscheduled Clean", "assignment_scope": "shared"},
+            self.db_path,
+        )
+
+        by_title = search_assistant_tasks(
+            {"query": "CLEAN", "reference_date": "2026-12-22"},
+            self.db_path,
+        )
+        self.assertEqual(by_title["status"], "ok")
+        self.assertEqual(len(by_title["data"]["tasks"]), 10)
+        self.assertTrue(by_title["data"]["truncated"])
+
+        by_user = search_assistant_tasks(
+            {"assignee_username": "alex", "schedule_status": "any"},
+            self.db_path,
+        )
+        self.assertEqual(by_user["status"], "ok")
+        self.assertEqual(len(by_user["data"]["tasks"]), 10)
+        self.assertTrue(by_user["data"]["truncated"])
+
+    def test_search_orders_uncompleted_then_distance_then_task_id(self):
+        earlier = create_assistant_task(
+            {"title": "Rank match", "due_date": "2026-12-20"},
+            self.db_path,
+        )
+        later = create_assistant_task(
+            {"title": "Rank match", "due_date": "2026-12-22"},
+            self.db_path,
+        )
+        completed = create_assistant_task(
+            {"title": "Rank match", "due_date": "2026-12-21"},
+            self.db_path,
+        )
+        complete_assistant_task(
+            completed["data"]["task_id"],
+            "2026-12-21",
+            self.db_path,
+        )
+
+        result = search_assistant_tasks(
+            {"query": "rank match", "reference_date": "2026-12-21"},
+            self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            [task["task_id"] for task in result["data"]["tasks"]],
+            [
+                earlier["data"]["task_id"],
+                later["data"]["task_id"],
+            ],
+        )
+        self.assertEqual(
+            [task["matched_due_date"] for task in result["data"]["tasks"]],
+            ["2026-12-20", "2026-12-22"],
+        )
+        self.assertTrue(
+            all(task["completed_occurrence"] is None for task in result["data"]["tasks"])
+        )
+
+        with_completed = search_assistant_tasks(
+            {
+                "query": "rank match",
+                "reference_date": "2026-12-21",
+                "include_completed": True,
+            },
+            self.db_path,
+        )
+        self.assertEqual(
+            [task["task_id"] for task in with_completed["data"]["tasks"]],
+            [
+                earlier["data"]["task_id"],
+                later["data"]["task_id"],
+                completed["data"]["task_id"],
+            ],
+        )
+        self.assertIsNone(with_completed["data"]["tasks"][2]["matched_due_date"])
+        self.assertEqual(
+            with_completed["data"]["tasks"][2]["completed_occurrence"]["due_date"],
+            "2026-12-21",
+        )
+        self.assertIsNotNone(
+            with_completed["data"]["tasks"][2]["completed_occurrence"]["completed_at"]
+        )
+
+    def test_search_returns_task_schedule_details_and_nearest_open_date(self):
+        created = create_assistant_task(
+            {
+                "title": "Recurring clean",
+                "description": "Bathroom",
+                "assignment_scope": "individual",
+                "assignee_username": "alex",
+                "start_due_date": "2026-12-22",
+                "recurrence_interval_days": 3,
+                "recurrence_mode": "fixed_interval",
+            },
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+        completed = complete_assistant_task(
+            task_id,
+            "2026-12-25",
+            self.db_path,
+        )
+        self.assertEqual(completed["status"], "ok")
+
+        result = search_assistant_tasks(
+            {
+                "query": "RECURRING CLEAN",
+                "reference_date": "2026-12-24",
+                "include_completed": True,
+            },
+            self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            result["data"]["tasks"],
+            [{
+                "task_id": task_id,
+                "title": "Recurring clean",
+                "description": "Bathroom",
+                "assignment_scope": "individual",
+                "assignee_usernames": ["alex"],
+                "due_date": None,
+                "start_due_date": "2026-12-22",
+                "end_due_date": None,
+                "recurrence_rule": {
+                    "interval_days": 3,
+                    "mode": "fixed_interval",
+                },
+                "matched_due_date": "2026-12-22",
+                "completed_occurrence": {
+                    "due_date": "2026-12-25",
+                    "completed_at": completed["data"]["completed_at"],
+                },
+            }],
+        )
+        self.assertNotIn("ha-alex", repr(result))
+
+    def test_search_breaks_equidistant_open_dates_toward_earlier_date(self):
+        created = create_assistant_task(
+            {
+                "title": "Window tie",
+                "start_due_date": "2026-12-22",
+                "end_due_date": "2026-12-26",
+            },
+            self.db_path,
+        )
+        completed = complete_assistant_task(
+            created["data"]["task_id"],
+            "2026-12-24",
+            self.db_path,
+        )
+        self.assertEqual(completed["status"], "ok")
+
+        result = search_assistant_tasks(
+            {"query": "window tie", "reference_date": "2026-12-24"},
+            self.db_path,
+        )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            result["data"]["tasks"][0]["matched_due_date"],
+            "2026-12-23",
+        )
 
 
 if __name__ == "__main__":

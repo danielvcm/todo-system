@@ -209,20 +209,20 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ## Phase 10: User Story 8 - Find and List Existing Tasks (Priority: P2)
 
-**Goal**: Find at most ten matching tasks by optional title and schedule filters in deterministic completion/due-date order, including unscheduled tasks without requiring a title query.
+**Goal**: Find at most ten matching tasks by optional title and schedule filters in deterministic open-work/due-date order, including unscheduled tasks without requiring a title query and completed-only tasks only when requested.
 
-**Independent Test**: Search mixed-casing titles, list a member's tasks and unscheduled tasks without a title query, and verify that an unfiltered query-less request fails; cover schedule classification, ten-result cap, truncation, ranking, and empty results.
+**Independent Test**: Search mixed-casing titles, list a member's tasks and unscheduled tasks without a title query, and verify that unfiltered query-less requests fail; cover open versus completed results, nearest open dates, full task schedule projection, schedule classification, ten-result cap, truncation, ranking, and empty results.
 
 ### Tests for User Story 8
 
-- [ ] T049 [P] [US8] Add search unit tests for optional/blank title queries, query-less username filtering, rejection without a narrowing criterion, case-insensitive title and username matching, schedule-status validation, unscheduled filtering, no matches, ranking, ten-result cap, and truncation in `tests/unit/test_assistant_actions.py`
-- [ ] T050 [P] [US8] Add search integration tests against temporary SQLite records for query-less username filtering, unscheduled assigned/unassigned tasks, exclusion of due-window and recurring tasks, shared assignments, and stable tie-breaking in `tests/integration/test_assistant_actions.py`
+- [X] T049 [P] [US8] Add search unit tests for optional/blank title queries, query-less username filtering, rejection without a narrowing criterion (including `include_completed` alone), case-insensitive matching, schedule validation, open versus completed results, nearest open/completed dates, full task schedule projection, ranking, cap, and truncation in `tests/unit/test_assistant_actions.py`
+- [X] T050 [P] [US8] Add search integration tests for query-less username filtering, unscheduled assigned/unassigned tasks, completed unscheduled opt-in, completed occurrence summaries for recurring tasks, exclusion of due-window and recurring tasks from unscheduled results, shared assignments, and stable tie-breaking against temporary SQLite records in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 8
 
-- [ ] T051 [US8] Implement the read-only task-search query in `ha/pyscripts/todo_services.py` with optional title and schedule-status filters
-- [ ] T052 [US8] Implement search adapter logic in `ha/pyscripts/assistant_actions.py` with conditional query validation, rejection when no narrowing criterion is supplied, username and schedule-status filtering, local-date reference, ordering, and truncation, exposed through `pyscript.todo_search_tasks` in the thin entry point
-- [ ] T053 [US8] Define `script.todo_search_tasks` with optional query, username, schedule-status, and reference-date fields in `ha/assistant_actions.yaml`
+- [X] T051 [US8] Implement the read-only task-search query in `ha/pyscripts/todo_services.py` to select the nearest open scheduled date, optionally project the nearest completed occurrence for any matching task, include completed-only tasks, and rank/cap candidates
+- [X] T052 [US8] Implement search adapter validation and assistant-safe task projection in `ha/pyscripts/assistant_actions.py`, including username/schedule filtering, `include_completed`, no-unbounded-search rejection, matched-date metadata, and nested completed-occurrence summaries; expose through the thin Pyscript entry point
+- [X] T053 [US8] Define `script.todo_search_tasks` with optional query, username, schedule-status, reference-date, and completed-results fields in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Search is read-only, case-insensitive, capped at ten, and correctly ranked.
 

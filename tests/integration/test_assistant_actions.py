@@ -10,6 +10,7 @@ from ha.pyscripts.assistant_actions import (
     complete_assistant_task,
     create_assistant_task,
     get_due_assistant_tasks,
+    search_assistant_tasks,
     update_assistant_task,
 )
 
@@ -466,6 +467,110 @@ class TestAssistantActionMigration(unittest.TestCase):
 
         self.assertEqual(result["status"], "error")
         self.assertIn(start_date.isoformat(), result["error"])
+
+    def test_search_filters_assignments_and_unscheduled_schedules(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+
+        alex = create_assistant_task(
+            {
+                "title": "Alex backlog",
+                "assignment_scope": "individual",
+                "assignee_username": "alex",
+            },
+            self.db_path,
+        )
+        shared = create_assistant_task(
+            {"title": "Shared backlog", "assignment_scope": "shared"},
+            self.db_path,
+        )
+        window = create_assistant_task(
+            {
+                "title": "Window task",
+                "assignment_scope": "individual",
+                "assignee_username": "sam",
+                "start_due_date": "2026-12-22",
+                "end_due_date": "2026-12-24",
+            },
+            self.db_path,
+        )
+        recurring = create_assistant_task(
+            {
+                "title": "Recurring task",
+                "assignment_scope": "individual",
+                "assignee_username": "sam",
+                "start_due_date": "2026-12-20",
+                "recurrence_interval_days": 7,
+            },
+            self.db_path,
+        )
+
+        unscheduled = search_assistant_tasks(
+            {"schedule_status": "unscheduled", "reference_date": "2026-12-21"},
+            self.db_path,
+        )
+        self.assertEqual(unscheduled["status"], "ok")
+        ids = [task["task_id"] for task in unscheduled["data"]["tasks"]]
+        self.assertEqual(set(ids), {alex["data"]["task_id"], shared["data"]["task_id"]})
+
+        sam = search_assistant_tasks(
+            {"assignee_username": "sam"}, self.db_path
+        )
+        sam_ids = [task["task_id"] for task in sam["data"]["tasks"]]
+        self.assertIn(window["data"]["task_id"], sam_ids)
+        self.assertIn(recurring["data"]["task_id"], sam_ids)
+        self.assertIn(shared["data"]["task_id"], sam_ids)
+        self.assertNotIn(alex["data"]["task_id"], sam_ids)
+
+    def test_search_hides_completed_unscheduled_tasks_until_opted_in(self):
+        run_migrations(self.db_path)
+        task = create_assistant_task(
+            {"title": "Completed unscheduled task"},
+            self.db_path,
+        )
+        task_id = task["data"]["task_id"]
+        completed = complete_assistant_task(
+            task_id,
+            "2026-12-21",
+            self.db_path,
+        )
+        self.assertEqual(completed["status"], "ok")
+
+        default_result = search_assistant_tasks(
+            {"schedule_status": "unscheduled"},
+            self.db_path,
+        )
+        self.assertEqual(default_result["status"], "ok")
+        self.assertEqual(default_result["data"]["tasks"], [])
+
+        included_result = search_assistant_tasks(
+            {
+                "schedule_status": "unscheduled",
+                "include_completed": True,
+            },
+            self.db_path,
+        )
+        self.assertEqual(included_result["status"], "ok")
+        self.assertEqual(
+            included_result["data"]["tasks"],
+            [{
+                "task_id": task_id,
+                "title": "Completed unscheduled task",
+                "description": None,
+                "assignment_scope": "unassigned",
+                "assignee_usernames": [],
+                "due_date": None,
+                "start_due_date": None,
+                "end_due_date": None,
+                "recurrence_rule": None,
+                "matched_due_date": None,
+                "completed_occurrence": {
+                    "due_date": "2026-12-21",
+                    "completed_at": completed["data"]["completed_at"],
+                },
+            }],
+        )
 
 
 if __name__ == "__main__":

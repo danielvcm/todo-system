@@ -14,26 +14,53 @@ todo_list_household_members:
 
 todo_search_tasks:
   alias: Todo - Search Tasks
-  description: Find existing tasks by title and optionally an exact username.
+  description: >-
+    Find at most ten existing tasks by title, exact household username, or
+    unscheduled status. Results include assignment and schedule details. By
+    default, show open work, including overdue tasks; set include_completed to
+    include completed-occurrence summaries and completed-only matches.
+    A query-less request requires a username or unscheduled status.
   fields:
     query:
-      description: Case-insensitive title text to search.
-      required: true
-      selector:
-        text:
-    assignee_username:
-      description: Optional exact household username to filter by.
+      description: Optional case-insensitive title text substring.
       required: false
       selector:
         text:
+    assignee_username:
+      description: Optional case-insensitive exact household username to filter by.
+      required: false
+      selector:
+        text:
+    schedule_status:
+      description: any (default) or unscheduled; unscheduled excludes windows and recurrence.
+      required: false
+      selector:
+        select:
+          options:
+            - any
+            - unscheduled
     reference_date:
       description: Optional ISO YYYY-MM-DD date used for ranking.
       required: false
       selector:
         date:
+    include_completed:
+      description: >-
+        Set to true to include the completed occurrence nearest the reference
+        date even when the task has open work; completed-only tasks are also
+        included.
+      required: false
+      selector:
+        boolean:
   mode: queued
   sequence:
     - action: pyscript.todo_search_tasks
+      data:
+        query: "{{ query | default(none) }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        schedule_status: "{{ schedule_status | default('any') }}"
+        reference_date: "{{ reference_date | default(none) }}"
+        include_completed: "{{ include_completed | default(false) | bool }}"
       response_variable: action_result
     - stop: Return search result
       response_variable: action_result

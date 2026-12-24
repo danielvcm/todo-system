@@ -6,6 +6,7 @@ from pyscripts.assistant_actions import (
     create_assistant_task,
     get_due_assistant_tasks,
     list_household_members,
+    search_assistant_tasks,
     update_assistant_task,
 )
 
@@ -14,6 +15,24 @@ from pyscripts.assistant_actions import (
 def todo_list_household_members() -> dict[str, Any]:
     """List current household usernames without internal user IDs."""
     return list_household_members()
+
+
+@service(supports_response="only")
+def todo_search_tasks(
+    query: str | None = None,
+    assignee_username: str | None = None,
+    schedule_status: str = "any",
+    reference_date: str | None = None,
+    include_completed: bool = False,
+) -> dict[str, Any]:
+    """Search existing tasks with bounded, read-only results."""
+    return search_assistant_tasks({
+        "query": query,
+        "assignee_username": assignee_username,
+        "schedule_status": schedule_status,
+        "reference_date": reference_date,
+        "include_completed": include_completed,
+    })
 
 
 @service(supports_response="only")

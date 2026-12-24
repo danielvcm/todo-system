@@ -15,6 +15,7 @@ try:
         create_task,
         list_due,
         list_users,
+        search_tasks,
         update_task,
     )
     from pyscripts._utils import with_db
@@ -32,6 +33,7 @@ except ImportError:
         create_task,
         list_due,
         list_users,
+        search_tasks,
         update_task,
     )
     from ha.pyscripts._utils import with_db
@@ -202,6 +204,141 @@ def get_due_assistant_tasks(
     except Exception as exc:
         logger.exception("failed to list due assistant tasks")
         return error(f"task retrieval failed: {exc}")
+
+
+def search_assistant_tasks(
+    fields: dict[str, Any],
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Validate and execute the bounded, read-only task search."""
+    try:
+        if not isinstance(fields, dict):
+            raise ValueError("search fields must be an object")
+
+        allowed = {
+            "query",
+            "assignee_username",
+            "schedule_status",
+            "reference_date",
+            "include_completed",
+        }
+        unknown = sorted(set(fields) - allowed)
+        if unknown:
+            raise ValueError(f"unsupported search field: {unknown[0]}")
+
+        query = fields.get("query")
+        if query is not None:
+            if not isinstance(query, str):
+                raise ValueError("query must be text")
+            query = query.strip()
+            if not query:
+                raise ValueError("query must contain non-whitespace text")
+
+        assignee_username = fields.get("assignee_username")
+        if assignee_username is not None:
+            if not isinstance(assignee_username, str) or not assignee_username.strip():
+                raise ValueError("assignee_username must be text")
+            assignee_username = assignee_username.strip()
+
+        schedule_status = fields.get("schedule_status", "any")
+        if schedule_status not in ("any", "unscheduled"):
+            raise ValueError("schedule_status must be any or unscheduled")
+
+        reference_date = fields.get("reference_date")
+        if reference_date is not None:
+            if not is_iso_date(reference_date):
+                raise ValueError("reference_date must be a valid ISO date (YYYY-MM-DD)")
+
+        include_completed = fields.get("include_completed", False)
+        if type(include_completed) is not bool:
+            raise ValueError("include_completed must be a boolean")
+
+        if query is None and assignee_username is None and schedule_status != "unscheduled":
+            raise ValueError(
+                "at least one narrowing criterion is required: query, assignee_username, or schedule_status=unscheduled"
+            )
+
+        effective_db_path = db_path or str(DB_PATH)
+        run_migrations(effective_db_path)
+        assignee_ha_user_id = None
+        if assignee_username is not None:
+            with with_db(effective_db_path) as conn:
+                rows = conn.execute(
+                    "SELECT ha_user_id FROM users "
+                    "WHERE lower(username) = lower(?)",
+                    (assignee_username,),
+                ).fetchall()
+            if len(rows) != 1:
+                raise ValueError(
+                    "assignee_username must match exactly one current household username"
+                )
+            assignee_ha_user_id = rows[0][0]
+
+        result = search_tasks(
+            query=query,
+            assignee_ha_user_id=assignee_ha_user_id,
+            schedule_status=schedule_status,
+            reference_date=reference_date,
+            include_completed=include_completed,
+            db_path=effective_db_path,
+        )
+
+        users = list_users(db_path=effective_db_path).get("users", [])
+        username_by_ha_id = {
+            user["ha_user_id"]: user["username"]
+            for user in users
+            if user.get("ha_user_id") and user.get("username")
+        }
+        projected_tasks = []
+        for item in result["tasks"]:
+            scope = item["assignment_scope"]
+            if scope == "shared":
+                sorted_usernames = [
+                    (username.lower(), username)
+                    for username in set(username_by_ha_id.values())
+                ]
+                sorted_usernames.sort()
+                assignee_usernames = [
+                    username for _, username in sorted_usernames
+                ]
+            elif scope == "individual":
+                username = username_by_ha_id.get(item.get("_assignee_ha_user_id"))
+                assignee_usernames = [username] if username else []
+            else:
+                assignee_usernames = []
+            projected_tasks.append({
+                "task_id": item["task_id"],
+                "title": item["title"],
+                "description": item["description"],
+                "assignment_scope": scope or "unassigned",
+                "assignee_usernames": assignee_usernames,
+                "due_date": item["due_date"],
+                "start_due_date": item["start_due_date"],
+                "end_due_date": item["end_due_date"],
+                "recurrence_rule": item["recurrence_rule"],
+                "matched_due_date": item["matched_due_date"],
+                "completed_occurrence": item["completed_occurrence"],
+            })
+
+        logger.info(
+            "searched assistant tasks",
+            extra={
+                "has_query": query is not None,
+                "has_username_filter": assignee_username is not None,
+                "schedule_status": schedule_status,
+                "include_completed": include_completed,
+            },
+        )
+        return ok({
+            "reference_date": result["reference_date"],
+            "truncated": result["truncated"],
+            "tasks": projected_tasks,
+        })
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to search assistant tasks")
+        return error(f"task search failed: {exc}")
 
 
 def _infer_completion_due_date(
