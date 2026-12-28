@@ -9,7 +9,9 @@ from ha.pyscripts.todo_services import create_task, create_user, list_due
 from ha.pyscripts.assistant_actions import (
     complete_assistant_task,
     create_assistant_task,
+    delete_assistant_task,
     get_due_assistant_tasks,
+    get_task_history_assistant,
     search_assistant_tasks,
     update_assistant_task,
 )
@@ -570,6 +572,98 @@ class TestAssistantActionMigration(unittest.TestCase):
                     "completed_at": completed["data"]["completed_at"],
                 },
             }],
+        )
+
+    def test_delete_removes_task_and_cascade_completion_history(self):
+        run_migrations(self.db_path)
+        created = create_assistant_task(
+            {"title": "Delete with history", "due_date": "2026-12-21"},
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+        completed = complete_assistant_task(
+            task_id,
+            "2026-12-21",
+            self.db_path,
+        )
+        self.assertEqual(completed["status"], "ok")
+
+        retained = delete_assistant_task(task_id, False, self.db_path)
+        self.assertEqual(retained["status"], "error")
+
+        conn = sqlite3.connect(self.db_path)
+        self.assertEqual(
+            conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()[0],
+            1,
+        )
+        conn.close()
+
+        deleted = delete_assistant_task(task_id, True, self.db_path)
+        self.assertEqual(deleted["status"], "ok")
+
+        conn = sqlite3.connect(self.db_path)
+        self.assertIsNone(
+            conn.execute(
+                "SELECT id FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        )
+        self.assertIsNone(
+            conn.execute(
+                "SELECT id FROM occurrences WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        )
+        conn.close()
+
+    def test_history_pages_are_ordered_bounded_and_task_isolated(self):
+        run_migrations(self.db_path)
+        first = create_assistant_task(
+            {"title": "History target", "due_date": "2026-12-21"},
+            self.db_path,
+        )
+        second = create_assistant_task(
+            {"title": "Other task", "due_date": "2026-12-22"},
+            self.db_path,
+        )
+        first_id = first["data"]["task_id"]
+        second_id = second["data"]["task_id"]
+
+        conn = sqlite3.connect(self.db_path)
+        conn.executemany(
+            "INSERT INTO occurrences(task_id, due_date, completed_at) "
+            "VALUES (?, ?, ?)",
+            [
+                (first_id, "2026-12-19", "2026-12-19T10:00:00+00:00"),
+                (first_id, "2026-12-20", "2026-12-20T10:00:00+00:00"),
+                (first_id, "2026-12-21", "2026-12-21T10:00:00+00:00"),
+                (first_id, "2026-12-22", "2026-12-22T10:00:00+00:00"),
+                (second_id, "2026-12-22", "2026-12-22T10:00:00+00:00"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        page_one = get_task_history_assistant(first_id, 2, 0, self.db_path)
+        page_two = get_task_history_assistant(first_id, 2, 2, self.db_path)
+
+        self.assertEqual(page_one["status"], "ok")
+        self.assertEqual(page_one["data"]["total"], 4)
+        self.assertEqual(page_one["data"]["limit"], 2)
+        self.assertEqual(page_one["data"]["offset"], 0)
+        self.assertEqual(
+            [item["due_date"] for item in page_one["data"]["occurrences"]],
+            ["2026-12-22", "2026-12-21"],
+        )
+        self.assertEqual(
+            [item["due_date"] for item in page_two["data"]["occurrences"]],
+            ["2026-12-20", "2026-12-19"],
+        )
+        self.assertTrue(
+            all(item["task_id"] == first_id for item in page_one["data"]["occurrences"])
         )
 
 

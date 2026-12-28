@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import json
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,8 @@ try:
     from pyscripts.todo_services import (
         complete_occurrence,
         create_task,
+        delete_task,
+        get_task_history,
         list_due,
         list_users,
         search_tasks,
@@ -31,6 +34,8 @@ except ImportError:
     from ha.pyscripts.todo_services import (
         complete_occurrence,
         create_task,
+        delete_task,
+        get_task_history,
         list_due,
         list_users,
         search_tasks,
@@ -204,6 +209,56 @@ def get_due_assistant_tasks(
     except Exception as exc:
         logger.exception("failed to list due assistant tasks")
         return error(f"task retrieval failed: {exc}")
+
+
+def get_task_history_assistant(
+    task_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Return validated, bounded completion history for exactly one task."""
+    try:
+        effective_db_path = db_path or str(DB_PATH)
+        validated_task_id = validate_task_id(task_id)
+        if validated_task_id is None:
+            raise ValueError("task_id must be a positive integer")
+
+        if isinstance(limit, bool) or type(limit) is not int:
+            raise ValueError("limit must be an integer from 1 to 100")
+        if limit < 1 or limit > 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+
+        if isinstance(offset, bool) or type(offset) is not int:
+            raise ValueError("offset must be a non-negative integer")
+        if offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+
+        run_migrations(effective_db_path)
+        with sqlite3.connect(effective_db_path) as conn:
+            task = conn.execute(
+                "SELECT id FROM tasks WHERE id = ?",
+                (validated_task_id,),
+            ).fetchone()
+        if task is None:
+            raise ValueError("task does not exist")
+
+        history = get_task_history(
+            validated_task_id,
+            limit,
+            offset,
+            effective_db_path,
+        )
+        logger.info(
+            "retrieved task completion history",
+            extra={"task_id": validated_task_id, "limit": limit, "offset": offset},
+        )
+        return ok(history)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to retrieve task completion history")
+        return error(f"history retrieval failed: {exc}")
 
 
 def search_assistant_tasks(
@@ -534,6 +589,47 @@ def complete_assistant_task(
     except Exception as exc:
         logger.exception("failed to complete assistant task occurrence")
         return error(f"task completion failed: {exc}")
+
+
+def delete_assistant_task(
+    task_id: Any,
+    confirmed: Any = False,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Delete a task only after strict affirmative confirmation."""
+    try:
+        validated_task_id = validate_task_id(task_id)
+        if validated_task_id is None:
+            raise ValueError("task_id must be a positive integer")
+
+        effective_db_path = db_path or str(DB_PATH)
+        run_migrations(effective_db_path)
+        with with_db(effective_db_path) as conn:
+            row = conn.execute(
+                "SELECT title FROM tasks WHERE id = ?",
+                (validated_task_id,),
+            ).fetchone()
+        if row is None:
+            raise ValueError("task does not exist")
+
+        if type(confirmed) is not bool or not confirmed:
+            raise ValueError("deletion requires confirmed: true")
+
+        delete_task(validated_task_id, db_path=effective_db_path)
+        logger.info(
+            "deleted assistant task",
+            extra={"task_id": validated_task_id},
+        )
+        return ok({
+            "task_id": validated_task_id,
+            "title": row[0],
+            "deleted": True,
+        })
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    except Exception as exc:
+        logger.exception("failed to delete assistant task")
+        return error(f"task deletion failed: {exc}")
 
 
 def create_assistant_task(

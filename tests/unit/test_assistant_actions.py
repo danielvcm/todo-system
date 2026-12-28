@@ -9,7 +9,9 @@ from unittest.mock import patch
 from ha.pyscripts.assistant_actions import (
     complete_assistant_task,
     create_assistant_task,
+    delete_assistant_task,
     get_due_assistant_tasks,
+    get_task_history_assistant,
     is_iso_date,
     list_household_members,
     resolve_username_exact,
@@ -849,6 +851,75 @@ class TestAssistantActionFoundations(unittest.TestCase):
             result["data"]["tasks"][0]["matched_due_date"],
             "2026-12-23",
         )
+
+    def test_delete_requires_existing_task_and_affirmative_confirmation(self):
+        missing = delete_assistant_task(999999, True, self.db_path)
+        self.assertEqual(missing["status"], "error")
+        self.assertIn("does not exist", missing["error"])
+
+        created = create_assistant_task(
+            {"title": "Delete me", "due_date": "2026-12-22"},
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+
+        for confirmed in (None, False, 0, "true"):
+            with self.subTest(confirmed=confirmed):
+                retained = delete_assistant_task(
+                    task_id,
+                    confirmed,
+                    self.db_path,
+                )
+                self.assertEqual(retained["status"], "error")
+                self.assertIn("confirmed: true", retained["error"])
+
+        confirmed = delete_assistant_task(task_id, True, self.db_path)
+        self.assertEqual(confirmed["status"], "ok")
+        self.assertEqual(
+            confirmed["data"],
+            {
+                "task_id": task_id,
+                "title": "Delete me",
+                "deleted": True,
+            },
+        )
+        missing_again = delete_assistant_task(task_id, True, self.db_path)
+        self.assertEqual(missing_again["status"], "error")
+
+    def test_history_validation_empty_history_and_task_isolation(self):
+        unknown = get_task_history_assistant(999999, 50, 0, self.db_path)
+        self.assertEqual(unknown["status"], "error")
+        self.assertIn("does not exist", unknown["error"])
+
+        created = create_assistant_task(
+            {"title": "History task", "due_date": "2026-12-21"},
+            self.db_path,
+        )
+        task_id = created["data"]["task_id"]
+        empty = get_task_history_assistant(task_id, 50, 0, self.db_path)
+        self.assertEqual(empty["status"], "ok")
+        self.assertEqual(
+            empty["data"],
+            {
+                "task_id": task_id,
+                "total": 0,
+                "limit": 50,
+                "offset": 0,
+                "occurrences": [],
+            },
+        )
+
+        for limit in (0, 101, -1, "many", True):
+            with self.subTest(limit=limit):
+                result = get_task_history_assistant(task_id, limit, 0, self.db_path)
+                self.assertEqual(result["status"], "error")
+                self.assertIn("limit", result["error"])
+
+        for offset in (-1, "-1", True):
+            with self.subTest(offset=offset):
+                result = get_task_history_assistant(task_id, 50, offset, self.db_path)
+                self.assertEqual(result["status"], "error")
+                self.assertIn("offset", result["error"])
 
 
 if __name__ == "__main__":

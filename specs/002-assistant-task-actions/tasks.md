@@ -175,13 +175,13 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 6
 
-- [ ] T041 [P] [US6] Add delete unit tests for missing tasks and unconfirmed, declined, and confirmed requests in `tests/unit/test_assistant_actions.py`
-- [ ] T042 [P] [US6] Add delete integration tests for task removal and cascade deletion of completion history in `tests/integration/test_assistant_actions.py`
+- [X] T041 [P] [US6] Add delete unit tests for missing tasks and unconfirmed, declined, and confirmed requests in `tests/unit/test_assistant_actions.py`
+- [X] T042 [P] [US6] Add delete integration tests for task removal and cascade deletion of completion history in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 6
 
-- [ ] T043 [US6] Implement deletion logic in `ha/pyscripts/assistant_actions.py` with required `confirmed: true`, exposed through `pyscript.todo_delete_task` in the thin entry point
-- [ ] T044 [US6] Define `script.todo_delete_task` with task ID and confirmation fields and deletion-warning description in `ha/assistant_actions.yaml`
+- [X] T043 [US6] Implement deletion logic in `ha/pyscripts/assistant_actions.py` with required `confirmed: true`, exposed through `pyscript.todo_delete_task` in the thin entry point
+- [X] T044 [US6] Define `script.todo_delete_task` with task ID and confirmation fields and deletion-warning description in `ha/assistant_actions.yaml`
 
 **Checkpoint**: Deletion occurs only after explicit confirmation of the identified task.
 
@@ -195,13 +195,13 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 ### Tests for User Story 7
 
-- [ ] T045 [P] [US7] Add history unit tests for unknown tasks, empty history, invalid limits/offsets, and task isolation in `tests/unit/test_assistant_actions.py`
-- [ ] T046 [P] [US7] Add history integration tests for ordered pages and accurate pagination totals in `tests/integration/test_assistant_actions.py`
+- [X] T045 [P] [US7] Add history unit tests for unknown tasks, empty history, invalid limits/offsets, and task isolation in `tests/unit/test_assistant_actions.py`
+- [X] T046 [P] [US7] Add history integration tests for ordered pages and accurate pagination totals in `tests/integration/test_assistant_actions.py`
 
 ### Implementation for User Story 7
 
-- [ ] T047 [US7] Implement history logic in `ha/pyscripts/assistant_actions.py` with bounded 1-100 limit and non-negative offset, exposed through `pyscript.todo_get_task_history` in the thin entry point
-- [ ] T048 [US7] Define `script.todo_get_task_history` with task ID, limit, and offset fields in `ha/assistant_actions.yaml`
+- [X] T047 [US7] Implement history logic in `ha/pyscripts/assistant_actions.py` with bounded 1-100 limit and non-negative offset, exposed through `pyscript.todo_get_task_history` in the thin entry point
+- [X] T048 [US7] Define `script.todo_get_task_history` with task ID, limit, and offset fields in `ha/assistant_actions.yaml`
 
 **Checkpoint**: History returns only completed occurrences for one task with accurate pagination metadata.
 

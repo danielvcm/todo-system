@@ -86,7 +86,13 @@ Use the actual Home Assistant usernames in the examples.
 From the repository root, run the focused Python tests for the action adapters and their SQLite behavior:
 
 ```bash
-pytest tests/unit/test_assistant_actions.py tests/integration/test_assistant_actions.py
+./.venv/bin/python -m pytest tests/unit/test_assistant_actions.py
+./.venv/bin/python -m pytest tests/integration/test_assistant_actions.py
 ```
+
+If the repository virtual environment does not exist yet, create it and install
+pytest with `python3 -m venv .venv` and `.venv/bin/python -m pip install pytest`.
+Invoke pytest through `.venv/bin/python` rather than relying on a global
+`pytest` command.
 
 The test cases should cover migration of existing assignment scopes, member lookup and omission of both internal user IDs from every assistant-facing result, case-insensitive task search and its ten-result cap/order, individual/shared/unassigned task assignment, task creation for both users by exact username, both recurrence modes, default/local-date retrieval, all due-date forms, shared completion by either user, wrong occurrence dates, repeated completion, partial updates and explicit clearing, invalid update atomicity, confirmation-gated deletion and its history effect, per-task history pagination, and error propagation. The Gemini/Telegram checks above require the configured Home Assistant instance and cannot be treated as deterministic local CI tests.

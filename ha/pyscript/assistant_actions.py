@@ -4,7 +4,9 @@ from typing import Any
 from pyscripts.assistant_actions import (
     complete_assistant_task,
     create_assistant_task,
+    delete_assistant_task,
     get_due_assistant_tasks,
+    get_task_history_assistant,
     list_household_members,
     search_assistant_tasks,
     update_assistant_task,
@@ -75,6 +77,25 @@ def todo_complete_task(
 ) -> dict[str, Any]:
     """Complete an occurrence; infer its date when the schedule is unambiguous."""
     return complete_assistant_task(task_id, due_date)
+
+
+@service(supports_response="only")
+def todo_delete_task(
+    task_id: int,
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Delete a task only after explicit affirmative confirmation."""
+    return delete_assistant_task(task_id, confirmed)
+
+
+@service(supports_response="only")
+def todo_get_task_history(
+    task_id: int,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Retrieve bounded completion history for one task."""
+    return get_task_history_assistant(task_id, limit, offset)
 
 
 @service(supports_response="only")

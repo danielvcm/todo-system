@@ -153,6 +153,7 @@ todo_create_task:
         recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
         recurrence_mode: "{{ recurrence_mode | default(none) }}"
       response_variable: action_result
+    - event: atualizar_tarefas_dashboard
     - stop: Return create result
       response_variable: action_result
 
@@ -202,6 +203,7 @@ todo_complete_task:
         task_id: "{{ task_id }}"
         due_date: "{{ due_date | default(none) }}"
       response_variable: action_result
+    - event: atualizar_tarefas_dashboard
     - stop: Return completion result
       response_variable: action_result
 
@@ -301,6 +303,7 @@ todo_update_task:
         recurrence_mode: "{{ recurrence_mode | default(none) }}"
         clear_recurrence: "{{ clear_recurrence | default(false) }}"
       response_variable: action_result
+    - event: atualizar_tarefas_dashboard
     - stop: Return update result
       response_variable: action_result
 
@@ -322,7 +325,11 @@ todo_delete_task:
   mode: queued
   sequence:
     - action: pyscript.todo_delete_task
+      data:
+        task_id: "{{ task_id }}"
+        confirmed: "{{ confirmed | default(false) | bool }}"
       response_variable: action_result
+    - event: atualizar_tarefas_dashboard
     - stop: Return deletion result
       response_variable: action_result
 
@@ -354,6 +361,10 @@ todo_get_task_history:
   mode: queued
   sequence:
     - action: pyscript.todo_get_task_history
+      data:
+        task_id: "{{ task_id }}"
+        limit: "{{ limit | default(50) | int }}"
+        offset: "{{ offset | default(0) | int }}"
       response_variable: action_result
     - stop: Return history result
       response_variable: action_result
