@@ -36,6 +36,8 @@ As a household member, I want to create tasks that recur (daily, weekly, monthly
 **Acceptance Scenarios**:
 
 1. **Given** a recurring task defined as "every Monday", **When** a Monday arrives, **Then** an occurrence is visible in Due Today or calendar views.
+2. **Given** a valid task whose due date is today, **When** the user submits it successfully, **Then** the task is saved and appears in Due Today without requiring a manual reload.
+3. **Given** the user is on the task creation screen, **When** they choose Back or Cancel, **Then** they return to Due Today and no task is created.
 
 ---
 
@@ -56,7 +58,7 @@ As a household member, I want to set a due interval (start and end) so a task ca
 ### Edge Cases
 
 - Overlapping intervals and recurrence rules producing duplicate visible occurrences — system must dedupe display.
-- Recurrence rules with exclusions or end-of-series dates.
+- Recurrence rules with end-of-series dates; explicit excluded dates are deferred beyond the MVP.
 - Timezone and DST edge cases for start/end boundaries.
 
 ## Requirements *(mandatory)*
@@ -75,6 +77,11 @@ As a household member, I want to set a due interval (start and end) so a task ca
 *Resolved decision*:
 
 - **FR-009**: System MUST support separate user logins with basic household membership and assignment permissions. Rationale: per-user authentication enables clear assignment, completion history per person, and accountability; chosen for MVP to allow distinct profiles for household members.
+- **FR-010**: The panel MUST follow the active Home Assistant theme, including using a dark appearance when Home Assistant is in dark mode.
+
+**Schedule validation**: A task has at most one schedule form: a single `due_date`, a due interval (`start_due_date` and `end_due_date`), a recurrence (`start_due_date` and `recurrence_rule`, optionally bounded by `recurrence_rule.until`), or no schedule. These forms MUST NOT be combined. `until` is inclusive.
+
+**Household permissions**: Any authenticated household member may view and complete household tasks and assign a task to any current household member. No administrator or role hierarchy is required for the MVP.
 
 ## Security & Deployment Note
 
@@ -95,6 +102,8 @@ As a household member, I want to set a due interval (start and end) so a task ca
 { "freq": "weekly", "interval": 1, "byweekday": [1], "until": "2026-12-31" }
 ```
 
+- `freq` MUST be `daily`, `weekly`, or `monthly`; `interval` is a positive integer. Custom intervals use the corresponding frequency with `interval` greater than one. Weekly `byweekday` values use ISO weekdays (Monday = 1 through Sunday = 7). Monthly day-of-month rules use `bymonthday`, and monthly weekday-of-month rules use `byweekday` with `bysetpos` (1 through 5, or -1 for last). `mode` MAY be `fixed_interval` or `after_completion`; omitted mode means `fixed_interval`. `after_completion` is limited to custom intervals without weekday/month-day selectors. A missing calendar date or weekday ordinal is skipped, not clamped.
+- Explicit excluded dates (`exdates`) are not part of the MVP rule format. End-of-series uses inclusive `until`.
 - RFC-5545 `RRULE` string support MAY be added as an import/export convenience, but the internal canonical format for storage and service contracts is JSON as above. Update the data model and service contracts to reflect this canonical choice.
 
 ## Success Criteria *(mandatory)*
@@ -118,6 +127,12 @@ As a household member, I want to set a due interval (start and end) so a task ca
 ### Session 2026-06-13
 
 - Q: Which account model should the MVP use (shared household vs separate logins)? → A: Separate user logins with basic household membership and assignment permissions.
+
+### Session 2026-12-28
+
+- Q: Should recurrence rules support explicit excluded dates in the MVP? → A: No; defer exclusions and support inclusive end dates with `until`.
+- Q: Can a recurring task also use a single due date or due interval? → A: No; recurring tasks use `start_due_date` and optional `recurrence_rule.until`.
+- Q: What baseline household permissions apply? → A: Any household member can view and complete household tasks and assign them to any current household member; no role hierarchy.
 
 ## Readiness
 

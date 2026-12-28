@@ -5,7 +5,15 @@ Minimal repository stub for the Household Chore Tracker.
 Development:
 
 - See `specs/001-household-chore-tracker/` for feature docs and tasks.
-- Pyscripts live in `ha/pyscripts/` and are intended to be copied to Home Assistant's `/config/pyscripts/` during dev/deploy.
+- Task service entry points live in `ha/pyscript/` and deploy to
+  `${HA_CONFIG_DIR}/pyscript/`. The `todo_system` backend package lives in
+  `ha/horacio_tailored_components/todo_system_backend/todo_system/` and deploys
+  to the matching `${HA_CONFIG_DIR}/horacio_tailored_components/` location.
+- Assistant-action modules live in `ha/pyscripts/` and deploy to
+  `${HA_CONFIG_DIR}/pyscript/modules/pyscripts/`.
+- Deploy the task service entry point and backend package with
+  `./scripts/deploy_todo_services.sh`; the script preserves the configured
+  database and existing HA paths.
 - Install repository development dependencies with `npm ci`, then run `npm run validate:yaml` to parse and validate all repository `.yaml` and `.yml` files. This check also runs in CI.
 
 Python tests:

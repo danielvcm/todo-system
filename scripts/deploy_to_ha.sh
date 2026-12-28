@@ -7,7 +7,6 @@ source "$ROOT_DIR/scripts/load_deploy_env.sh"
 load_deploy_env "$ROOT_DIR/.env"
 HA_CONFIG_DIR="${HA_CONFIG_DIR:-/config}"
 TARGET_WWW="$HA_CONFIG_DIR/www/todo-system"
-TARGET_PYSCRIPTS="$HA_CONFIG_DIR/pyscripts"
 HA_SSH_TARGET="${HA_SSH_TARGET:-}"
 
 validate_deploy_env
@@ -21,16 +20,16 @@ if ! command -v ssh >/dev/null 2>&1 || ! command -v scp >/dev/null 2>&1; then
   exit 1
 fi
 
-ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "mkdir -p '$TARGET_WWW' '$TARGET_PYSCRIPTS'"
+ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "mkdir -p '$TARGET_WWW'"
 if command -v rsync >/dev/null 2>&1 &&
   ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "command -v rsync >/dev/null 2>&1"; then
   rsync -av --delete -e "$RSYNC_SSH" "$FRONTEND_DIR/dist/" "$HA_SSH_TARGET:$TARGET_WWW/"
-  rsync -av -e "$RSYNC_SSH" "$ROOT_DIR/ha/pyscripts/" "$HA_SSH_TARGET:$TARGET_PYSCRIPTS/"
 else
   echo "Remote rsync unavailable; using scp (old frontend assets will remain)."
   scp "${SSH_ARGS[@]}" -r "$FRONTEND_DIR/dist/." "$HA_SSH_TARGET:$TARGET_WWW/"
-  scp "${SSH_ARGS[@]}" -r "$ROOT_DIR/ha/pyscripts/." "$HA_SSH_TARGET:$TARGET_PYSCRIPTS/"
 fi
+
+"$ROOT_DIR/scripts/deploy_todo_services.sh"
 
 echo "Deployment complete."
 echo "Deployed to ${HA_SSH_TARGET}:${HA_CONFIG_DIR}"

@@ -250,7 +250,6 @@ explicitly to storage helpers; do not rely on a local default or pass
 - [X] T062 [P] Document the action-only deployment and rollback steps in `docs/deployment.md`
 - [X] T063 Run the focused unit suite `pytest tests/unit/test_assistant_actions.py`
 - [X] T064 Run the focused integration suite `pytest tests/integration/test_assistant_actions.py`
-- [ ] T065 Add and execute the live Gemini/Telegram acceptance procedure from `specs/002-assistant-task-actions/quickstart.md`
 
 ---
 

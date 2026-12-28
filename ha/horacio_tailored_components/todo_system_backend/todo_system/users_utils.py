@@ -1,0 +1,75 @@
+from typing import Optional
+import logging
+try:
+    from ._utils import DatabaseConnection, safe_json_loads
+    log = logging.getLogger(__name__)
+except (ImportError, SystemError):
+    from todo_system._utils import DatabaseConnection, safe_json_loads
+
+
+def create_user(ha_user_id: str, username: str, db_path: Optional[str] = None) -> dict:
+    """Create a user explicitly (admin convenience). Normally sync from HA instead."""
+    if not ha_user_id or not username:
+        raise ValueError("ha_user_id and username required")
+    with DatabaseConnection(db_path) as conn:
+        cur = conn.cursor()
+        # check for duplicates
+        cur.execute(
+            "SELECT id FROM users WHERE ha_user_id = ?", (ha_user_id,)
+        )
+        if cur.fetchone():
+            raise ValueError(
+                f"User with ha_user_id {ha_user_id} already exists")
+        cur.execute(
+            "INSERT INTO users(ha_user_id, username) VALUES(?,?)",
+            (ha_user_id, username),
+        )
+        conn.commit()
+        user_id = cur.lastrowid
+    return {"created_id": user_id, "ha_user_id": ha_user_id, "username": username}
+
+def list_users(db_path: Optional[str] = None) -> dict:
+    """Return all users from the users table."""
+    with DatabaseConnection(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, ha_user_id, username, data FROM users ORDER BY username")
+        rows = cur.fetchall()
+        users = [
+            {
+                "id": r[0],
+                "ha_user_id": r[1],
+                "username": r[2],
+                "data": safe_json_loads(r[3]) if r[3] else None,
+            }
+            for r in rows
+        ]
+    return {"users": users}
+
+
+async def get_ha_users(hass):
+    # Access the Home Assistant asynchronous auth manager
+    auth_manager = hass.auth
+    
+    # Fetch all registered user accounts asynchronously
+    users_list = await auth_manager.async_get_users()
+    
+    log.debug(f"Found {len(users_list)} total users in Home Assistant.")
+    
+    ha_users = []
+    for user in users_list:
+        # Extract properties required for an external database
+        user_id = user.id
+        display_name = user.name
+        is_active = user.is_active
+        is_owner = user.is_owner
+        
+        # Get the username if they use standard password credentials
+        username = None
+        for credential in user.credentials:
+            if credential.auth_provider_type == "homeassistant":
+                username = credential.data.get("username")
+                log.debug(f"User: {display_name} | Username: {username} | ID: {user_id} | Active: {is_active} | Owner: {is_owner}")
+                ha_users.append({"user_id": user_id, "username": username})
+                break
+    return ha_users
