@@ -20,6 +20,16 @@ fi
 
 ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" \
   "mkdir -p '${PYSCRIPT_DIR}' '${MODULE_DIR}/pyscripts' '${SCRIPT_DIR}'"
+
+# Deploy only action code and script definitions. Never copy, replace, or
+# recreate the SQLite database or run migrations during deployment.
+ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" \
+  "if [ -f '${HA_CONFIG_DIR}/data/todo.sqlite' ]; then
+     echo 'Preserving existing SQLite database at ${HA_CONFIG_DIR}/data/todo.sqlite'
+   else
+     echo 'No database at the default ${HA_CONFIG_DIR}/data/todo.sqlite path; preserve any existing TODO_DB_PATH override'
+   fi"
+
 if command -v rsync >/dev/null 2>&1 &&
   ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "command -v rsync >/dev/null 2>&1"; then
   rsync -av -e "$RSYNC_SSH" \

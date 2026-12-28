@@ -81,6 +81,23 @@ Use the actual Home Assistant usernames in the examples.
 13. Repeat member lookup, search, create, retrieve, complete, update, history, and verbally confirmed deletion through the existing Telegram conversation as each household user.
    - Expected: both users reach the same Gemini agent and can use the tools under the agreed household-wide permissions. If the Telegram path does not preserve each sender's identity or use this Gemini agent, record that as an integration prerequisite rather than adding a second task API.
 
+## Frontend shared-assignment limitation
+
+The existing React panel displays individual assignees but does not render the
+new `assignment_scope: shared` value as two named household assignees. It should
+continue to treat the task as accessible to both users, and the limitation does
+not affect assistant actions, persistence, or shared completion behavior. This
+phase deliberately does not broaden the frontend repair.
+
+## Live acceptance execution record
+
+The Gemini/Telegram acceptance procedure above is a deployment-time validation,
+not a deterministic local test. In this repository environment it cannot be
+executed until the live Home Assistant instance and credentials are available.
+Record the date, Core/Pyscript versions, Gemini tool exposure, Telegram route,
+and pass/fail result for each numbered flow in the operational record before
+enabling the tools for regular use.
+
 ## Automated validation
 
 From the repository root, run the focused Python tests for the action adapters and their SQLite behavior:

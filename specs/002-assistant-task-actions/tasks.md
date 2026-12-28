@@ -232,10 +232,10 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 **Purpose**: Connect all named services and scripts, and deploy the action runtime without the frontend.
 
-- [ ] T054 [P] Register all eight named `pyscript.todo_*` services with direct top-level response-capable decorators in the thin entry point `ha/pyscript/assistant_actions.py`
-- [ ] T055 [P] Make script definitions call only their corresponding named Pyscript services and return the service dictionary in `ha/assistant_actions.yaml`
+- [X] T054 [P] Register all eight named `pyscript.todo_*` services with direct top-level response-capable decorators in the thin entry point `ha/pyscript/assistant_actions.py`
+- [X] T055 [P] Make script definitions call only their corresponding named Pyscript services and return the service dictionary in `ha/assistant_actions.yaml`
 - [X] T056 Implement `scripts/deploy_assistant_actions.sh` to deploy the Pyscript entry point and modules under `/config/pyscript/`, and the script definitions under `/config/scripts/`, without moving the SQLite database or building the frontend
-- [ ] T057 Preserve the existing database path and migration behavior in `scripts/deploy_assistant_actions.sh`
+- [X] T057 Preserve the existing database path and migration behavior in `scripts/deploy_assistant_actions.sh`
 - [X] T058 Add deployment verification steps for Pyscript reload, script reload, and Assist exposure in `specs/002-assistant-task-actions/quickstart.md`
 
 ---
@@ -244,12 +244,12 @@ explicitly to storage helpers; do not rely on a local default or pass
 
 **Purpose**: Complete security, observability, compatibility, documentation, and acceptance validation.
 
-- [ ] T059 [P] Add structured operation/error logging without chat text or credentials to `ha/pyscripts/assistant_actions.py`
-- [ ] T060 [P] Add assistant-facing privacy assertions that reject or omit internal task-system and raw Home Assistant user IDs in `tests/unit/test_assistant_actions.py`
-- [ ] T061 [P] Document the existing frontend shared-assignment display limitation in `specs/002-assistant-task-actions/quickstart.md`
-- [ ] T062 [P] Document the action-only deployment and rollback steps in `docs/deployment.md`
-- [ ] T063 Run the focused unit suite `pytest tests/unit/test_assistant_actions.py`
-- [ ] T064 Run the focused integration suite `pytest tests/integration/test_assistant_actions.py`
+- [X] T059 [P] Add structured operation/error logging without chat text or credentials to `ha/pyscripts/assistant_actions.py`
+- [X] T060 [P] Add assistant-facing privacy assertions that reject or omit internal task-system and raw Home Assistant user IDs in `tests/unit/test_assistant_actions.py`
+- [X] T061 [P] Document the existing frontend shared-assignment display limitation in `specs/002-assistant-task-actions/quickstart.md`
+- [X] T062 [P] Document the action-only deployment and rollback steps in `docs/deployment.md`
+- [X] T063 Run the focused unit suite `pytest tests/unit/test_assistant_actions.py`
+- [X] T064 Run the focused integration suite `pytest tests/integration/test_assistant_actions.py`
 - [ ] T065 Add and execute the live Gemini/Telegram acceptance procedure from `specs/002-assistant-task-actions/quickstart.md`
 
 ---

@@ -58,3 +58,27 @@ The script uses the same `.env` SSH settings as the deploy scripts and stores ti
 - Use WAL mode and keep transactions short.
 - Restrict file access to the database file with strict permissions.
 - Monitor Home Assistant logs after deployment for syntax or runtime failures.
+
+## Assistant action-only deployment and rollback
+
+Deploy only the action runtime with:
+
+```bash
+./scripts/deploy_assistant_actions.sh
+```
+
+The action deploy copies `ha/pyscript/assistant_actions.py`,
+`ha/pyscripts/*.py`, and `ha/assistant_actions.yaml` to the Pyscript and scripts
+locations under `/config`. It does not build or copy the frontend and does not
+copy, replace, or migrate the SQLite database. Back up the existing
+`/config/data/todo.sqlite` file (or the configured `TODO_DB_PATH`) before
+deployment.
+
+After copying, reload Pyscript and scripts, then verify the eight
+`pyscript.todo_*` services and corresponding `script.todo_*` tools.
+
+To roll back, restore the previously saved Pyscript entry point/modules and
+`/config/scripts/assistant_actions.yaml`, reload Pyscript and scripts, and
+remove the assistant tool exposure in Voice assistants. Restore the SQLite
+backup only if a migration or data write caused a data integrity problem; the
+action deploy itself does not modify the database.

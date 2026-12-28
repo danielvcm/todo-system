@@ -63,6 +63,30 @@ except ImportError:
 
 logger = logging.getLogger("todo_system.assistant")
 
+_INTERNAL_ASSISTANT_KEYS = {
+    "id",
+    "ha_user_id",
+    "assignee_ha_user_id",
+    "assignee_id",
+    "task_system_id",
+}
+
+
+def log_assistant_operation(operation: str, **fields: Any) -> None:
+    """Log bounded operation metadata; never accept chat text or credentials."""
+    logger.info(
+        "assistant action completed",
+        extra={"operation": operation, **fields},
+    )
+
+
+def log_assistant_error(operation: str, exc: Exception) -> None:
+    """Log an error class without chat text or exception data."""
+    logger.error(
+        "assistant action failed",
+        extra={"operation": operation, "error_type": type(exc).__name__},
+    )
+
 
 def ok(data: dict[str, Any]) -> dict[str, Any]:
     return {"status": "ok", "data": data}
@@ -128,9 +152,8 @@ def resolve_username_exact(username: str, db_path_or_conn: Any) -> dict[str, Any
 def project_assistant_task(task: dict[str, Any]) -> dict[str, Any]:
     """Remove internal user/task-system IDs from an assistant-facing task."""
     projected = dict(task)
-    projected.pop("id", None)
-    projected.pop("ha_user_id", None)
-    projected.pop("assignee_ha_user_id", None)
+    for key in _INTERNAL_ASSISTANT_KEYS:
+        projected.pop(key, None)
     return projected
 
 

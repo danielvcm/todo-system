@@ -1,5 +1,6 @@
 import sqlite3
 import os
+import ast
 import tempfile
 import unittest
 from datetime import datetime, timedelta
@@ -14,6 +15,9 @@ from ha.pyscripts.assistant_actions import (
     get_task_history_assistant,
     is_iso_date,
     list_household_members,
+    log_assistant_error,
+    log_assistant_operation,
+    project_assistant_task,
     resolve_username_exact,
     search_assistant_tasks,
     update_assistant_task,
@@ -35,6 +39,56 @@ class TestAssistantActionFoundations(unittest.TestCase):
         )
         conn.commit()
         conn.close()
+
+    def test_pyscript_entry_point_registers_all_named_services(self):
+        entry_path = Path(__file__).parents[2] / "ha/pyscript/assistant_actions.py"
+        tree = ast.parse(entry_path.read_text())
+        registered = set()
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for decorator in node.decorator_list:
+                if not isinstance(decorator, ast.Call):
+                    continue
+                if isinstance(decorator.func, ast.Name) and decorator.func.id == "service":
+                    registered.add(node.name)
+
+        self.assertEqual(
+            registered,
+            {
+                "todo_list_household_members",
+                "todo_search_tasks",
+                "todo_create_task",
+                "todo_get_due_tasks",
+                "todo_complete_task",
+                "todo_update_task",
+                "todo_delete_task",
+                "todo_get_task_history",
+            },
+        )
+
+    def test_assistant_yaml_scripts_map_to_corresponding_services(self):
+        yaml_path = Path(__file__).parents[2] / "ha/assistant_actions.yaml"
+        text = yaml_path.read_text()
+        service_names = (
+            "todo_list_household_members",
+            "todo_search_tasks",
+            "todo_create_task",
+            "todo_get_due_tasks",
+            "todo_complete_task",
+            "todo_update_task",
+            "todo_delete_task",
+            "todo_get_task_history",
+        )
+        for service_name in service_names:
+            script_id = f"todo_{service_name.removeprefix('todo_')}"
+            self.assertIn(f"{script_id}:", text)
+            self.assertIn(f"pyscript.{service_name}", text)
+
+        deploy_path = Path(__file__).parents[2] / "scripts/deploy_assistant_actions.sh"
+        deploy_text = deploy_path.read_text()
+        self.assertNotIn("todo.sqlite\" \"${HA_SSH_TARGET}", deploy_text)
+        self.assertIn("Never copy, replace, or", deploy_text)
 
     def tearDown(self):
         os.remove(self.db_path)
@@ -66,6 +120,38 @@ class TestAssistantActionFoundations(unittest.TestCase):
         self.assertTrue(is_iso_date("2026-12-21"))
         self.assertFalse(is_iso_date("2026-02-30"))
         self.assertFalse(is_iso_date("12/21/2026"))
+
+    def test_assistant_privacy_projection_and_structured_logging(self):
+        projected = project_assistant_task(
+            {
+                "id": 91,
+                "task_system_id": 91,
+                "ha_user_id": "ha-secret",
+                "assignee_ha_user_id": "ha-alex",
+                "assignee_id": 7,
+                "task_id": 91,
+                "title": "Kitchen",
+            }
+        )
+        self.assertEqual(projected["task_id"], 91)
+        self.assertEqual(projected["title"], "Kitchen")
+        for key in (
+            "id",
+            "task_system_id",
+            "ha_user_id",
+            "assignee_ha_user_id",
+            "assignee_id",
+        ):
+            self.assertNotIn(key, projected)
+
+        with self.assertLogs("todo_system.assistant", level="INFO") as captured:
+            log_assistant_operation("privacy_test", task_id=91)
+        self.assertIn("assistant action completed", captured.output[0])
+
+        with self.assertLogs("todo_system.assistant", level="ERROR") as captured:
+            log_assistant_error("privacy_test", ValueError("do not log credentials"))
+        self.assertEqual(captured.records[0].error_type, "ValueError")
+        self.assertNotIn("credentials", captured.output[0])
 
     def test_positive_interval_validation(self):
         self.assertEqual(validate_positive_interval(7), 7)
