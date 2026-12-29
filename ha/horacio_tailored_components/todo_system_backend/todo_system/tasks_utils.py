@@ -1,45 +1,66 @@
 from typing import Optional
 import logging
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 try:
     from ._utils import DatabaseConnection, safe_json_loads
-    from .recurrence import expand
+    from .recurrence import expand, parse_recurrence
 
     log = logging.getLogger(__name__)
 except (ImportError, SystemError):
+    log = logging.getLogger(__name__)
     from todo_system._utils import DatabaseConnection, safe_json_loads
-    from todo_system.recurrence import expand
+    from todo_system.recurrence import expand, parse_recurrence
 
 
 def _validate_dates(task: dict) -> None:
-    from datetime import datetime
-
     for key in ("due_date", "start_due_date", "end_due_date"):
-        if task.get(key):
-            # will raise ValueError if invalid
-            datetime.fromisoformat(task[key])
+        value = task.get(key)
+        if value not in (None, ""):
+            try:
+                parsed_date = date.fromisoformat(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{key} must be a valid ISO date") from exc
+            if parsed_date.isoformat() != value:
+                raise ValueError(f"{key} must use YYYY-MM-DD")
+
+
+def _validate_schedule(task: dict) -> dict | None:
+    """Validate mutually exclusive schedule fields and return its recurrence rule."""
+    _validate_dates(task)
+    due_date = task.get("due_date") not in (None, "")
+    start_date = task.get("start_due_date") not in (None, "")
+    end_date = task.get("end_due_date") not in (None, "")
+    raw_rule = task.get("recurrence_rule")
+    recurrence_rule = parse_recurrence(raw_rule) if raw_rule not in (None, "") else None
+    has_recurrence = recurrence_rule is not None
+
+    if due_date and (start_date or end_date or has_recurrence):
+        raise ValueError("due_date cannot be combined with another schedule")
+    if end_date and not start_date:
+        raise ValueError("end_due_date requires start_due_date")
+    if start_date and end_date and has_recurrence:
+        raise ValueError("a due interval cannot be combined with recurrence")
+    if start_date and not end_date and not has_recurrence:
+        raise ValueError("start_due_date requires end_due_date or recurrence_rule")
+    if has_recurrence and (not start_date or end_date):
+        raise ValueError("recurrence_rule requires start_due_date and cannot use end_due_date")
+    if start_date and end_date:
+        start = datetime.fromisoformat(task["start_due_date"]).date()
+        end = datetime.fromisoformat(task["end_due_date"]).date()
+        if start > end:
+            raise ValueError("start_due_date must be <= end_due_date")
+    return recurrence_rule
 
 
 def create_task(task: dict, db_path: Optional[str] = None) -> dict:
     """Insert a new task with basic validation and return created record."""
     if not task.get("title"):
         raise ValueError("title is required")
-    # validate dates
-    _validate_dates(task)
-    # validate start <= end when both provided
-    if task.get("start_due_date") and task.get("end_due_date"):
-        s = datetime.fromisoformat(task["start_due_date"]).date()
-        e = datetime.fromisoformat(task["end_due_date"]).date()
-        if s > e:
-            raise ValueError("start_due_date must be <= end_due_date")
-    # validate recurrence_rule is JSON if present
-    if task.get("recurrence_rule"):
-        try:
-            json.loads(task["recurrence_rule"])
-        except Exception:
-            raise ValueError("invalid recurrence_rule: must be JSON")
+    task = dict(task)
+    recurrence_rule = _validate_schedule(task)
+    stored_recurrence_rule = json.dumps(recurrence_rule) if recurrence_rule else task.get("recurrence_rule")
 
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
@@ -52,38 +73,50 @@ def create_task(task: dict, db_path: Optional[str] = None) -> dict:
                 task.get("due_date"),
                 task.get("start_due_date"),
                 task.get("end_due_date"),
-                task.get("recurrence_rule"),
+                stored_recurrence_rule,
                 json.dumps(task.get("meta")) if task.get(
                     "meta") is not None else None,
             ),
         )
         conn.commit()
         task_id = cur.lastrowid
-    return {"created_id": task_id, "task": {**task, "id": task_id}}
+    return {
+        "created_id": task_id,
+        "task": {**task, "recurrence_rule": recurrence_rule, "id": task_id},
+    }
 
 
 def update_task(task_id: int, fields: dict, db_path: Optional[str] = None) -> dict:
     if not task_id:
         raise ValueError("task_id required")
-    # validate dates if present
-    _validate_dates(fields)
-    # if both start and end included in fields, validate ordering
-    if fields.get("start_due_date") and fields.get("end_due_date"):
-
-        s = datetime.fromisoformat(fields["start_due_date"]).date()
-        e = datetime.fromisoformat(fields["end_due_date"]).date()
-        if s > e:
-            raise ValueError("start_due_date must be <= end_due_date")
-
-    if fields.get("recurrence_rule"):
-        try:
-            json.loads(fields["recurrence_rule"])
-        except Exception:
-            raise ValueError("invalid recurrence_rule: must be JSON")
+    fields = dict(fields)
+    schedule_fields = {"due_date", "start_due_date", "end_due_date", "recurrence_rule"}
+    serialized_fields = dict(fields)
+    normalized_rule = None
+    if schedule_fields.intersection(fields):
+        with DatabaseConnection(db_path) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT due_date, start_due_date, end_due_date, recurrence_rule FROM tasks WHERE id = ?",
+                (task_id,),
+            )
+            current = cur.fetchone()
+        if current:
+            schedule = dict(zip(
+                ("due_date", "start_due_date", "end_due_date", "recurrence_rule"),
+                current,
+            ))
+            schedule.update({key: fields[key] for key in schedule_fields if key in fields})
+        else:
+            schedule = {key: fields.get(key) for key in schedule_fields}
+        normalized_rule = _validate_schedule(schedule)
+        if "recurrence_rule" in fields and normalized_rule is not None:
+            serialized_fields["recurrence_rule"] = json.dumps(normalized_rule)
+            fields["recurrence_rule"] = normalized_rule
 
     cols = []
     vals = []
-    for k, v in fields.items():
+    for k, v in serialized_fields.items():
         cols.append(f"{k} = ?")
         if k == "meta":
             vals.append(json.dumps(v) if v is not None else None)
@@ -95,6 +128,8 @@ def update_task(task_id: int, fields: dict, db_path: Optional[str] = None) -> di
         cur = conn.cursor()
         cur.execute(sql, tuple(vals))
         conn.commit()
+    if "recurrence_rule" in fields and normalized_rule is not None:
+        fields["recurrence_rule"] = normalized_rule
     return {"updated_id": task_id, "fields": fields}
 
 

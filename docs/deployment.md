@@ -36,6 +36,12 @@ Install frontend dependencies once after cloning/updating the repository: `cd fr
 
 Configure `configuration.yaml` with `script: !include_dir_merge_named scripts/` to load the deployed definitions. If using a single `scripts.yaml`, manually merge the definitions from `/config/scripts/assistant_actions.yaml`; the action deploy helper does not overwrite that file. After deploying Pyscript files, reload Pyscript; after deploying assistant actions, also reload scripts and expose the desired scripts to Assist. Back up the configured SQLite file before deploying schema changes.
 
+The React panel must be registered with `panel_custom` using the built
+`/local/todo-system/panel.js` module. This module is a Home Assistant custom
+element and receives the authenticated `hass` object from the frontend; do not
+load the standalone `index.html` directly as a panel because it has no HA
+service context.
+
 ## Sync installed Python source for comparison
 
 To pull the currently installed Pyscript files and the custom backend package into a local snapshot without modifying Home Assistant or repository source files, run:

@@ -4,25 +4,105 @@ export type ServiceAction =
   | 'update_task'
   | 'delete_task'
   | 'complete_occurrence'
-  | 'get_task'
-  | 'list_users';
+  | 'get_task_history'
+  | 'list_tasks'
+  | 'list_users'
+  | 'create_user';
 
-export interface ServiceRequest {
-  id: string;
-  action: ServiceAction;
-  params?: Record<string, unknown>;
+export interface ServiceResult {
+  [key: string]: unknown;
 }
 
-export interface ServiceResponse {
-  id: string;
-  status: 'ok' | 'error';
-  data?: Record<string, unknown>;
-  error?: string;
+export interface DueOccurrence {
+  occurrence_id: number | null;
+  task_id: number;
+  due_date: string;
+  completed_at: string | null;
+  task: Record<string, unknown>;
+}
+
+export interface ListDueResult extends ServiceResult {
+  date: string;
+  occurrences: DueOccurrence[];
+}
+
+export interface CreateTaskResult extends ServiceResult {
+  created_id: number;
+  task: Record<string, unknown>;
+}
+
+export interface UpdateTaskResult extends ServiceResult {
+  updated_id: number;
+  fields: Record<string, unknown>;
+}
+
+export interface DeleteTaskResult extends ServiceResult {
+  deleted_id: number;
+}
+
+export interface CompleteOccurrenceResult extends ServiceResult {
+  completed: {
+    occurrence_id: number;
+    task_id: number;
+    due_date: string;
+    completed_at: string;
+  };
+}
+
+export interface TaskHistoryResult extends ServiceResult {
+  task_id: number;
+  total: number;
+  limit: number;
+  offset: number;
+  occurrences: Array<{
+    occurrence_id: number;
+    task_id: number;
+    due_date: string;
+    completed_at: string;
+  }>;
+}
+
+export interface ListTasksResult extends ServiceResult {
+  total: number;
+  limit: number;
+  offset: number;
+  tasks: Array<Record<string, unknown>>;
+}
+
+export interface ListUsersResult extends ServiceResult {
+  users: Array<Record<string, unknown>>;
+}
+
+export interface CreateUserResult extends ServiceResult {
+  created_id: number;
+  ha_user_id: string;
+  username: string;
+}
+
+export interface ServiceResultMap {
+  list_due: ListDueResult;
+  create_task: CreateTaskResult;
+  update_task: UpdateTaskResult;
+  delete_task: DeleteTaskResult;
+  complete_occurrence: CompleteOccurrenceResult;
+  get_task_history: TaskHistoryResult;
+  list_tasks: ListTasksResult;
+  list_users: ListUsersResult;
+  create_user: CreateUserResult;
 }
 
 export interface HomeAssistantLike {
-  callService?: (domain: string, service: string, payload: Record<string, unknown>) => Promise<unknown>;
+  callService?: (
+    domain: string,
+    service: string,
+    payload: Record<string, unknown>,
+    target?: Record<string, unknown>,
+    notifyOnError?: boolean,
+    returnResponse?: boolean
+  ) => Promise<unknown>;
 }
+
+let homeAssistant: HomeAssistantLike | undefined;
 
 declare global {
   interface Window {
@@ -30,41 +110,33 @@ declare global {
   }
 }
 
-export async function request(action: ServiceAction, params?: Record<string, unknown>): Promise<ServiceResponse> {
-  const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-  const payload = { id, action, params };
+export function setHomeAssistant(hass: HomeAssistantLike | undefined): void {
+  homeAssistant = hass;
+}
 
-  return new Promise((resolve, reject) => {
-    const handler = (event: Event) => {
-      const customEvent = event as CustomEvent<ServiceResponse>;
-      if (customEvent.detail?.id !== id) {
-        return;
-      }
+export async function request<Action extends ServiceAction>(
+  action: Action,
+  params: Record<string, unknown> = {}
+): Promise<ServiceResultMap[Action]> {
+  const hass = homeAssistant ?? window.hass;
+  if (!hass?.callService) {
+    throw new Error('Home Assistant service connection is unavailable.');
+  }
 
-      window.removeEventListener('ha-event-todo_response', handler as EventListener);
-      if (customEvent.detail.status === 'error') {
-        reject(new Error(customEvent.detail.error || 'Unknown error'));
-        return;
-      }
-      resolve(customEvent.detail);
-    };
-
-    window.addEventListener('ha-event-todo_response', handler as EventListener);
-
-    if (window.hass?.callService) {
-      window.hass.callService('todo_system', 'request', payload).catch((error) => {
-        window.removeEventListener('ha-event-todo_response', handler as EventListener);
-        reject(error);
-      });
-      return;
-    }
-
-    window.dispatchEvent(new CustomEvent('ha-event-todo_response', {
-      detail: {
-        id,
-        status: 'ok',
-        data: { occurrences: [], users: [] }
-      }
-    }));
-  });
+  const serviceCall = await hass.callService(
+    'pyscript',
+    'handle_request',
+    { action, params },
+    undefined,
+    undefined,
+    true
+  );
+  if (typeof serviceCall !== 'object' || serviceCall === null || !('response' in serviceCall)) {
+    throw new Error(`Home Assistant returned no service response for ${action}.`);
+  }
+  const result = serviceCall.response;
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+    throw new Error(`Home Assistant returned an invalid result for ${action}.`);
+  }
+  return result as ServiceResultMap[Action];
 }

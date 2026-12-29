@@ -14,6 +14,10 @@ configure_deploy_ssh
 
 cd "$FRONTEND_DIR"
 npm run build
+if [[ ! -f "$FRONTEND_DIR/dist/panel.js" ]]; then
+  echo "Frontend build did not produce the Home Assistant panel module." >&2
+  exit 1
+fi
 
 if ! command -v ssh >/dev/null 2>&1 || ! command -v scp >/dev/null 2>&1; then
   echo "ssh and scp are required for remote deployment." >&2

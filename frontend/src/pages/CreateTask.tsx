@@ -12,7 +12,14 @@ function CreateTask() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  const isValid = useMemo(() => title.trim().length > 0 && (!startDate || !endDate || endDate >= startDate), [title, startDate, endDate]);
+  const isValid = useMemo(() => {
+    const hasOneDate = Boolean(startDate) !== Boolean(endDate);
+    const scheduleIsValid = recurrence
+      ? Boolean(startDate) && !endDate
+      : !hasOneDate && (!startDate || !endDate || endDate >= startDate);
+    return title.trim().length > 0
+      && scheduleIsValid;
+  }, [title, startDate, endDate, recurrence]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -23,14 +30,26 @@ function CreateTask() {
 
     setError(null);
     try {
-      await request('create_task', {
+      const task: Record<string, unknown> = {
         title,
         description,
-        assignee_id: assignee ? Number(assignee) : undefined,
-        start_due_date: startDate || undefined,
-        end_due_date: endDate || undefined,
-        recurrence_rule: recurrence ? { freq: recurrence } : undefined
-      });
+        assignee_ha_user_id: assignee || undefined
+      };
+      if (recurrence) {
+        const recurrenceRule: Record<string, unknown> = { freq: recurrence, interval: 1 };
+        if (recurrence === 'weekly') {
+          const date = new Date(`${startDate}T00:00:00`);
+          recurrenceRule.byweekday = [(date.getDay() + 6) % 7 + 1];
+        } else if (recurrence === 'monthly') {
+          recurrenceRule.bymonthday = Number(startDate.slice(-2));
+        }
+        task.start_due_date = startDate;
+        task.recurrence_rule = recurrenceRule;
+      } else if (startDate && endDate) {
+        task.start_due_date = startDate;
+        task.end_due_date = endDate;
+      }
+      await request('create_task', { task });
       setSuccess(true);
     } catch (err) {
       setSuccess(false);

@@ -72,23 +72,24 @@ package currently defines schema version 1.
 
 ## Recurrence representation
 
-The deployed backend currently stores recurrence as JSON text and supports an
-`interval_days` value, for example:
+The deployed backend stores recurrence as JSON text and expands legacy
+`interval_days` rules, for example:
 
 ```json
 { "interval_days": 7 }
 ```
 
-The target service contract accepts the canonical recurrence rule as a JSON
-object and serializes it to this existing text column. The target rule has
+Task creation and updates also validate and persist canonical JSON-object
+rules to this existing text column. The target rule has
 `freq` (`daily`, `weekly`, or `monthly`), a positive `interval`, optional
 selectors, optional `mode` (`fixed_interval` or `after_completion`), and
 optional inclusive `until`. Monthly day-of-month rules use `bymonthday`;
 monthly weekday-of-month rules use `byweekday` and `bysetpos`. Explicit
 excluded dates are deferred beyond the MVP.
 
-The deployed package does not yet support the target forms or the two modes.
-Add backend behavior and tests before the frontend advertises them; continue
+Canonical rules are not expanded into due occurrences yet. The broader
+frequency and mode behavior must pass recurrence implementation and due
+selection tests before the frontend relies on those schedules. Continue
 reading existing `interval_days` rows as fixed intervals.
 
 ## Database and date handling

@@ -1,55 +1,54 @@
-"""Simple service dispatcher for todo-system pyscripts.
-
-This module provides a minimal `handle_request(action, params, emit)` function
-that callers (or a Home Assistant integration) can use to invoke actions and
-receive responses via the `emit(event_type, payload)` callback.
-"""
-from typing import Any, Callable, Optional
+"""Pyscript entry point for the recovered todo-system backend."""
 import logging
+import sys
+from pathlib import Path
+from typing import Optional
 
 
-try:
-    from .todo_system.todo_db import run_migrations
-    from .todo_system._utils import safe_json_loads, DatabaseConnection
-    from .todo_system.users_utils import get_ha_users, list_users, create_user
-    from .todo_system.tasks_utils import (list_due, create_task, update_task, delete_task,
-                                          complete_occurrence, get_task_history)
-    from .mocks.decorators import service
-    from .mocks.hass import HassMock
-    hass = HassMock()
+BACKEND_DIR = "/config/horacio_tailored_components/todo_system_backend"
+if BACKEND_DIR not in sys.path:
+    sys.path.append(BACKEND_DIR)
 
-    log = logging.getLogger(__name__)
-except (ImportError, SystemError):
-    import sys
-    if "/config/horacio_tailored_components/todo_system_backend" not in sys.path:
-        sys.path.append(
-            "/config/horacio_tailored_components/todo_system_backend")
-    from todo_system.todo_db import run_migrations
-    from todo_system.tasks_utils import (list_due, create_task, update_task, delete_task,
-                                         complete_occurrence, get_task_history)
-    from todo_system._utils import safe_json_loads, DatabaseConnection
-    from todo_system.users_utils import get_ha_users, list_users, create_user
+from todo_system.config import DB_PATH
+from todo_system._utils import DatabaseConnection, safe_json_loads
+from todo_system.todo_db import run_migrations
+from todo_system.tasks_utils import (
+    complete_occurrence,
+    create_task,
+    delete_task,
+    get_task_history,
+    list_due,
+    update_task,
+)
+from todo_system.users_utils import create_user, get_ha_users, list_users
 
 
-EventEmitter = Callable[[str, dict], Any]
+log = logging.getLogger(__name__)
+
+
+def _resolved_db_path(db_path: str | Path | None = None) -> str:
+    return str(Path(db_path or DB_PATH).resolve())
 
 
 @service
 async def initialize(db_path: str | None = None):
-    """Initialize backend (run migrations)."""
+    """Initialize the configured backend database and synchronize HA users."""
+    path = _resolved_db_path(db_path)
     try:
-        log.debug(f"Initializing todo-system backend with db_path={db_path}")
-        run_migrations(db_path)
-        await sync_users_from_ha(db_path)
+        log.debug("Initializing todo-system backend with db_path=%s", path)
+        run_migrations(path)
+        await sync_users_from_ha(path)
     except Exception as exc:  # pragma: no cover - defensive logging path
-        log.error("backend initialization failed", extra={"db_path": db_path})
+        log.exception("Backend initialization failed", extra={"db_path": path})
         raise RuntimeError(f"backend initialization failed: {exc}") from exc
 
 
-@service(supports_response='only')
-def get_user_by_ha_id(ha_user_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+@service(supports_response="only")
+def get_user_by_ha_id(
+    ha_user_id: str, db_path: Optional[str] = None
+) -> Optional[dict]:
     """Look up a user by HA user_id. Returns user dict or None."""
-    with DatabaseConnection(db_path) as conn:
+    with DatabaseConnection(_resolved_db_path(db_path)) as conn:
         cur = conn.cursor()
         cur.execute(
             "SELECT id, ha_user_id, username, data FROM users WHERE ha_user_id = ?",
@@ -66,28 +65,20 @@ def get_user_by_ha_id(ha_user_id: str, db_path: Optional[str] = None) -> Optiona
         }
 
 
-@service(supports_response='only')
+@service(supports_response="only")
 async def sync_users_from_ha(db_path: Optional[str] = None) -> dict:
-    """Sync users from HA into the users table.
-
-    ha_users: list of {"user_id": str, "username": str} dicts (simulates HA user context).
-    Returns count of upserted users.
-    """
-
+    """Synchronize Home Assistant users with the configured task database."""
+    path = _resolved_db_path(db_path)
     ha_users = await get_ha_users(hass)
-
     count = 0
-    with DatabaseConnection(db_path) as conn:
+    with DatabaseConnection(path) as conn:
         cur = conn.cursor()
-        for u in ha_users:
-            ha_id = u.get("user_id")
-            username = u.get("username")
+        for user in ha_users:
+            ha_id = user.get("user_id")
+            username = user.get("username")
             if not ha_id or not username:
                 continue
-            # upsert: if exists, update; else insert
-            cur.execute(
-                "SELECT id FROM users WHERE ha_user_id = ?", (ha_id,)
-            )
+            cur.execute("SELECT id FROM users WHERE ha_user_id = ?", (ha_id,))
             if cur.fetchone():
                 cur.execute(
                     "UPDATE users SET username = ? WHERE ha_user_id = ?",
@@ -95,7 +86,7 @@ async def sync_users_from_ha(db_path: Optional[str] = None) -> dict:
                 )
             else:
                 cur.execute(
-                    "INSERT INTO users(ha_user_id, username) VALUES(?,?)",
+                    "INSERT INTO users(ha_user_id, username) VALUES(?, ?)",
                     (ha_id, username),
                 )
             count += 1
@@ -103,85 +94,59 @@ async def sync_users_from_ha(db_path: Optional[str] = None) -> dict:
     return {"synced": count}
 
 
-@service(supports_response='optional')
-def handle_request(action: str, params: dict, emit: EventEmitter | None = None, calling_user_id: Optional[str] = None):
-    """Dispatch action and optionally emit events.
-
-    calling_user_id: optional HA user_id for permission context.
-    Supported actions: list_due, create_task, update_task, delete_task, complete_occurrence,
-                       get_task_history, list_users, create_user.
-    """
-    log.debug(
-        "dispatching todo request",
-        extra={"action": action,
-               "calling_user_id": calling_user_id, "params": params},
-    )
+@service(supports_response="only")
+def handle_request(action: str, params: dict) -> dict:
+    """Dispatch an action and return its result directly."""
+    path = _resolved_db_path()
+    params = params or {}
+    log.debug("Dispatching todo action %s", action)
 
     try:
         if action == "list_due":
-            date = params.get("date")
-            log.debug(f"Listing due occurrences for date={date}")
-            payload = list_due(date)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return list_due(params.get("date"), db_path=path)
         if action == "create_task":
-            log.debug(f"Creating task with params: {params}")
-            task = params.get("task") or {}
-            payload = create_task(task)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return create_task(params.get("task") or {}, db_path=path)
         if action == "update_task":
-            task_id = params.get("task_id")
-            fields = params.get("fields") or {}
-            payload = update_task(task_id, fields)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return update_task(
+                params.get("task_id"),
+                params.get("fields") or {},
+                db_path=path,
+            )
         if action == "delete_task":
-            task_id = params.get("task_id")
-            payload = delete_task(task_id)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return delete_task(params.get("task_id"), db_path=path)
         if action == "complete_occurrence":
-            task_id = params.get("task_id")
-            due_date = params.get("due_date")
-            payload = complete_occurrence(task_id, due_date)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return complete_occurrence(
+                params.get("task_id"),
+                params.get("due_date"),
+                db_path=path,
+            )
         if action == "get_task_history":
-            task_id = params.get("task_id")
-            limit = int(params.get("limit", 50))
-            offset = int(params.get("offset", 0))
-            payload = get_task_history(task_id, limit, offset)
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return get_task_history(
+                params.get("task_id"),
+                int(params.get("limit", 50)),
+                int(params.get("offset", 0)),
+                db_path=path,
+            )
         if action == "list_users":
-            payload = list_users()
-            if emit:
-                emit("todo_response", payload)
-            return payload
-
+            return list_users(db_path=path)
         if action == "create_user":
-            ha_user_id = params.get("ha_user_id")
-            username = params.get("username")
-            payload = create_user(ha_user_id, username)
-            if emit:
-                emit("todo_response", payload)
-            return payload
+            return create_user(
+                params.get("ha_user_id"),
+                params.get("username"),
+                db_path=path,
+            )
+        if action == "list_tasks":
+            from todo_system.tasks_utils import list_tasks
 
+            return list_tasks(
+                assignee_ha_user_id=params.get("assignee_ha_user_id"),
+                date=params.get("date"),
+                recurrence=params.get("recurrence", "any"),
+                limit=int(params.get("limit", 50)),
+                offset=int(params.get("offset", 0)),
+                db_path=path,
+            )
         raise ValueError(f"Unknown action: {action}")
     except Exception as exc:
-        log.error("todo request failed", extra={
-                  "action": action, "params": params})
+        log.exception("Todo action failed", extra={"action": action})
         raise RuntimeError(f"todo request failed for {action}: {exc}") from exc

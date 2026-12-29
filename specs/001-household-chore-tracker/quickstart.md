@@ -80,16 +80,17 @@ npm run build   # produce `dist/` (Vite) or `build/` (CRA)
 scp -r dist/* user@homeassistant:/config/www/todo-system/
 ```
 
-3. Add a `panel_custom` entry to `configuration.yaml` (reload HA after editing):
+3. Add a `panel_custom` entry to `configuration.yaml` (restart HA after editing).
+The module registers a custom element that receives Home Assistant's `hass`
+object and provides its authenticated service API to the React app:
 
 ```yaml
 panel_custom:
-  - name: todo-system
+  - name: todo-system-panel
     sidebar_title: "Chore Tracker"
     sidebar_icon: mdi:clipboard-check
     url_path: todo-system
-    config:
-      html_url: /local/todo-system/index.html
+    module_url: /local/todo-system/panel.js
 ```
 
 4. If you prefer a one-shot deployment, run the helper script from the repository root:
@@ -134,10 +135,11 @@ task services, run `./scripts/deploy_todo_services.sh` directly.
 ```
 
 - The target frontend/service contract sends a recurrence rule as a JSON
-  object, which the backend stores as JSON text. The recovered backend
-  currently supports only the legacy `interval_days` JSON-text form; the
-  broader recurrence forms and modes in `spec.md` still need implementation
-  and isolated tests. Explicit excluded dates are deferred beyond the MVP.
+  object, which the backend validates and stores as JSON text. The backend
+  still expands only legacy `interval_days` rules into due occurrences; the
+  broader recurrence forms and modes in `spec.md` need expansion support and
+  isolated tests before they can be used as working schedules. Explicit
+  excluded dates are deferred beyond the MVP.
 - A task must use exactly one schedule form: `due_date`, the
   `start_due_date`/`end_due_date` interval, or `start_due_date` with
   `recurrence_rule`. For recurring tasks, `recurrence_rule.until` is inclusive.

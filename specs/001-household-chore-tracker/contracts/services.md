@@ -37,7 +37,7 @@ shown as errors.
   - params: `{ task_id, due_date }`
   - result: `{ completed: { occurrence_id, task_id, due_date, completed_at } }`
 - `get_task_history`
-  - params: `{ task_id, limit?, offset? }`
+  - params: `{ task_id, limit?, offset?, from_date?, to_date? }`
   - result: `{ task_id, total, limit, offset, occurrences }`
 - `list_users`
   - params: none
@@ -80,14 +80,35 @@ result directly.
 
 - `list_tasks`
   - params: `{ assignee_ha_user_id?, date?, recurrence?: "any" | "recurring" | "non_recurring", limit?, offset? }`
-  - result: `{ total, limit, offset, tasks: [...] }`
+  - result:
+    `{ total, limit, offset, tasks: [{ id, title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta }] }`
   - `date`, when supplied, selects tasks applicable on that household-local
     date, including inclusive due intervals and recurrence.
   - `recurrence` filters tasks by whether they have a recurrence rule.
 - `get_task_history` date filters
-  - Add optional `from_date` and `to_date` parameters, inclusive, filtering
-    completion dates in the household-local timezone. Preserve existing
-    pagination and response shape.
+  - Optional `from_date` and `to_date` parameters are ISO dates and filter
+    `due_date` inclusively. Preserve the existing pagination fields and return
+    only completed occurrences:
+    `{ task_id, total, limit, offset, occurrences: [{ occurrence_id, task_id, due_date, completed_at }] }`.
+
+## Schedule validation
+
+Task create and update operations accept exactly one schedule form:
+
+- No schedule fields for an unscheduled task.
+- `due_date` by itself for a one-time task.
+- Both `start_due_date` and `end_due_date` for an inclusive due interval;
+  `start_due_date` must not follow `end_due_date`.
+- `start_due_date` and a valid `recurrence_rule` for a recurring task. The
+  recurrence rule's optional `until` is an inclusive last eligible date.
+
+Reject incomplete intervals, a recurrence without its start date, and any
+combination of these forms. Schedule fields are validated together with the
+task's existing schedule during updates, so an invalid partial update leaves
+the persisted task unchanged. Recurrence rules may be supplied as JSON objects
+at the service boundary and are serialized as JSON text in the existing
+`recurrence_rule` SQLite column. Existing `interval_days` JSON rules remain
+supported as fixed-interval rules.
 
 ## Other registered services
 

@@ -1,4 +1,5 @@
 import os
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -51,6 +52,67 @@ class TestTasksCRUD(unittest.TestCase):
         cur.execute("SELECT id FROM tasks WHERE id = ?", (tid,))
         self.assertIsNone(cur.fetchone())
         conn.close()
+
+    def test_create_task_serializes_valid_recurrence_object(self):
+        task = {
+            "title": "Weekly cleaning",
+            "start_due_date": "2026-06-27",
+            "recurrence_rule": {
+                "freq": "weekly",
+                "interval": 1,
+                "byweekday": [6],
+            },
+        }
+
+        result = create_task(task, db_path=self.db_path)
+
+        self.assertEqual(result["task"]["recurrence_rule"]["freq"], "weekly")
+        with sqlite3.connect(self.db_path) as conn:
+            stored_rule = conn.execute(
+                "SELECT recurrence_rule FROM tasks WHERE id = ?",
+                (result["created_id"],),
+            ).fetchone()[0]
+        self.assertEqual(
+            json.loads(stored_rule),
+            {
+                "freq": "weekly",
+                "interval": 1,
+                "byweekday": [6],
+                "mode": "fixed_interval",
+            },
+        )
+
+    def test_create_and_update_reject_conflicting_schedules(self):
+        with self.assertRaises(ValueError):
+            create_task(
+                {
+                    "title": "Invalid schedule",
+                    "due_date": "2026-06-27",
+                    "start_due_date": "2026-06-27",
+                    "end_due_date": "2026-06-28",
+                },
+                db_path=self.db_path,
+            )
+
+        task_id = create_task(
+            {"title": "One-time task", "due_date": "2026-06-27"},
+            db_path=self.db_path,
+        )["created_id"]
+        with self.assertRaises(ValueError):
+            update_task(task_id, {"start_due_date": "2026-06-28"}, db_path=self.db_path)
+        with sqlite3.connect(self.db_path) as conn:
+            due_date, start_date = conn.execute(
+                "SELECT due_date, start_due_date FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual((due_date, start_date), ("2026-06-27", None))
+
+    def test_create_rejects_non_calendar_date_values(self):
+        with self.assertRaises(ValueError):
+            create_task(
+                {"title": "Invalid date", "due_date": "2026-02-30"},
+                db_path=self.db_path,
+            )
 
 
 if __name__ == "__main__":

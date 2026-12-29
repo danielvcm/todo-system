@@ -5,13 +5,15 @@ import OccurrenceRow from './OccurrenceRow';
 
 interface OccurrenceItem {
   occurrence_id?: number;
+  task_id?: number;
+  due_date?: string;
+  completed_at?: string | null;
   task?: {
     id?: number;
     title?: string;
-    assignee_id?: number;
+    assignee_ha_user_id?: string;
+    recurrence_rule?: string | Record<string, unknown> | null;
   };
-  date?: string;
-  status?: string;
 }
 
 function DueList() {
@@ -27,8 +29,7 @@ function DueList() {
         if (!isMounted) {
           return;
         }
-        const occurrences = ((response.data?.occurrences as OccurrenceItem[]) ?? []) as OccurrenceItem[];
-        setItems(occurrences);
+        setItems(response.occurrences as OccurrenceItem[]);
         setLoading(false);
       })
       .catch((err: Error) => {
@@ -60,12 +61,12 @@ function DueList() {
     <div className="list-stack" role="list">
       {items.map((item) => (
         <OccurrenceRow
-          key={item.occurrence_id ?? item.task?.id ?? item.date}
+          key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
           title={item.task?.title ?? 'Untitled'}
-          assignee={item.task?.assignee_id ? `#${item.task.assignee_id}` : undefined}
-          dueLabel={item.date ? `Due ${item.date}` : undefined}
-          recurrence={Boolean(item.occurrence_id && item.task?.id)}
-          completed={item.status === 'completed'}
+          assignee={item.task?.assignee_ha_user_id}
+          dueLabel={item.due_date ? `Due ${item.due_date}` : undefined}
+          recurrence={Boolean(item.task?.recurrence_rule)}
+          completed={Boolean(item.completed_at)}
           onComplete={() => undefined}
         />
       ))}

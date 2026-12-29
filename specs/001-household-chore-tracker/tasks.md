@@ -26,14 +26,14 @@
 
 **CRITICAL**: No user-story work should begin until this phase completes.
 
-- [ ] T006 Replace the unsupported event/request transport in `frontend/src/services/haConnector.ts` with `pyscript.handle_request` using `{ action, params }`, consume direct results, and reject call failures.
-- [ ] T007 Extend the action union and direct-result types in `frontend/src/services/haConnector.ts` for `list_due`, `create_task`, `update_task`, `delete_task`, `complete_occurrence`, `get_task_history`, `list_tasks`, `list_users`, and `create_user`.
-- [ ] T008 Update `ha/pyscript/todo_services.py` to dispatch `handle_request` operations using explicit resolved database paths and direct action results; preserve Pyscript domain `pyscript`.
-- [ ] T009 [P] Add a canonical recurrence JSON validator/parser in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py` for `daily`, `weekly`, `monthly`, positive `interval`, `byweekday`, `bymonthday`, `bysetpos`, `mode`, and inclusive `until`.
-- [ ] T010 [P] Add schedule validation helpers in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` that enforce exactly one schedule form: `due_date`, inclusive interval, recurrence, or no schedule.
-- [ ] T011 [P] Update `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts` to use JSON-object `recurrence_rule` payloads while serializing only in the backend against the existing SQLite text field.
-- [ ] T012 [P] Update `specs/001-household-chore-tracker/contracts/services.md` with final direct-result shapes for `list_tasks`, history date filters, eligible completion, and schedule validation.
-- [ ] T013 [P] Update `specs/001-household-chore-tracker/data-model.md` if implementation findings alter task, occurrence, recurrence, or history behavior; do not add a database migration or new production column.
+- [X] T006 Replace the unsupported event/request transport in `frontend/src/services/haConnector.ts` with `pyscript.handle_request` using `{ action, params }`, consume direct results, and reject call failures.
+- [X] T007 Extend the action union and direct-result types in `frontend/src/services/haConnector.ts` for `list_due`, `create_task`, `update_task`, `delete_task`, `complete_occurrence`, `get_task_history`, `list_tasks`, `list_users`, and `create_user`.
+- [X] T008 Update `ha/pyscript/todo_services.py` to dispatch `handle_request` operations using explicit resolved database paths and direct action results; preserve Pyscript domain `pyscript`.
+- [X] T009 [P] Add a canonical recurrence JSON validator/parser in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py` for `daily`, `weekly`, `monthly`, positive `interval`, `byweekday`, `bymonthday`, `bysetpos`, `mode`, and inclusive `until`.
+- [X] T010 [P] Add schedule validation helpers in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` that enforce exactly one schedule form: `due_date`, inclusive interval, recurrence, or no schedule.
+- [X] T011 [P] Update `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts` to use JSON-object `recurrence_rule` payloads while serializing only in the backend against the existing SQLite text field.
+- [X] T012 [P] Update `specs/001-household-chore-tracker/contracts/services.md` with final direct-result shapes for `list_tasks`, history date filters, eligible completion, and schedule validation.
+- [X] T013 [P] Update `specs/001-household-chore-tracker/data-model.md` to distinguish canonical recurrence validation/storage from pending occurrence expansion; no production schema change is required.
 
 **Checkpoint**: Direct Pyscript transport, schedule validation, recurrence parsing, and temporary-database conventions are established.
 

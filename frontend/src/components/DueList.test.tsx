@@ -9,10 +9,32 @@ vi.mock('../services/haConnector', () => ({
 
 describe('DueList', () => {
   it('renders an empty state when no chores are due', async () => {
-    vi.mocked(haConnector.request).mockResolvedValue({ id: '1', status: 'ok', data: { occurrences: [] } });
+    vi.mocked(haConnector.request).mockResolvedValue({ date: '2026-06-27', occurrences: [] });
 
     render(<DueList />);
 
     await waitFor(() => expect(screen.getByText(/nothing due today/i)).toBeInTheDocument());
+  });
+
+  it('renders occurrence fields from the direct service result', async () => {
+    vi.mocked(haConnector.request).mockResolvedValue({
+      date: '2026-06-27',
+      occurrences: [{
+        occurrence_id: null,
+        task_id: 3,
+        due_date: '2026-06-27',
+        completed_at: null,
+        task: {
+          id: 3,
+          title: 'Wash dishes',
+          assignee_ha_user_id: 'ha-user-1'
+        }
+      }]
+    });
+
+    render(<DueList />);
+
+    expect(await screen.findByRole('heading', { name: 'Wash dishes' })).toBeInTheDocument();
+    expect(screen.getByText('Due 2026-06-27')).toBeInTheDocument();
   });
 });
