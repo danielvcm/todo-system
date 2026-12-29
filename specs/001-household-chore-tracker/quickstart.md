@@ -1,176 +1,109 @@
 # Quickstart
 
-This quickstart describes the minimal steps to validate the feature end-to-end in Home Assistant OS (HAOS). It assumes you have access to the HA UI (HACS installed or installable) and permission to copy files into the HA `config` directory (Samba/SSH add-on or similar).
+This guide validates the Household Chore Tracker locally and, optionally,
+against a dedicated Home Assistant test instance. Local tests must use
+temporary SQLite databases. Never run tests, migrations, or cleanup commands
+against the configured production database.
 
 ## Prerequisites
 
-- Home Assistant OS (HAOS) instance reachable (your existing laptop).
-- HACS installed in Home Assistant (for Pyscript via HACS) or Pyscript otherwise installed.
-- Access to the HA `config` folder (Samba share, SSH, or the file editor add-on).
+- Node.js/npm and the checked-in frontend dependencies.
+- Python 3 and pytest.
+- For deployed acceptance only: Home Assistant with Pyscript, at least two
+  household test accounts, and access to the HA configuration directory.
 
-## Deploy task services
+## Local validation
 
-1. Install Pyscript via HACS (or follow the Pyscript installation docs).
-
-2. From the repository root, deploy the checked-in service entry point and backend package:
-
-```bash
-./scripts/deploy_todo_services.sh
-```
-
-The script installs `todo_services.py` under `/config/pyscript/` and the
-`todo_system` package under
-`/config/horacio_tailored_components/todo_system_backend/todo_system/`.
-Reload Pyscript and confirm the existing services are available:
-`pyscript.handle_request`, `pyscript.initialize`,
-`pyscript.get_user_by_ha_id`, and `pyscript.sync_users_from_ha`.
-
-The configured database path from `todo_system.config.DB_PATH` remains
-authoritative. Deployment does not move, recreate, or migrate the database.
-
-### Verify DB and Storage Security (required for production)
-
-- Resolve the active database path from `todo_system.config.DB_PATH` (including
-  any `TODO_DB_PATH` override) and confirm that exact file exists. Do not infer
-  the database location from this guide or move it during deployment.
+From the repository root:
 
 ```bash
-DB_PATH="/replace/with/path-from-todo_system.config"
-ls -l "$DB_PATH"
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
+python3 -m pytest \
+  tests/unit/test_list_due.py \
+  tests/unit/test_tasks_crud.py \
+  tests/unit/test_intervals.py \
+  tests/unit/test_recurrence.py \
+  tests/unit/test_complete_occurrence.py \
+  tests/unit/test_pyscript_entrypoint.py
+npm run test:e2e
 ```
 
-- Verify file permissions restrict access (recommended `600`):
+Backend tests must import the recovered
+`ha/horacio_tailored_components/todo_system_backend/todo_system` package, create
+temporary databases, and pass their paths explicitly. Entry-point tests should
+use a temporary database and an explicit Home Assistant service context.
+Frontend tests mock `window.hass.callService` using the `pyscript` domain,
+`handle_request` service, and direct service response. Playwright runs locally
+with its browser-side Home Assistant mock; no live HA instance is required.
 
-```bash
-chmod 600 "$DB_PATH"
-ls -l "$DB_PATH"
-```
+Expected coverage before implementation is considered complete:
 
-- Verify underlying storage is encrypted for production systems. Exact steps depend on your HA installation model:
-  - HAOS: Prefer enabling HAOS disk encryption where supported; consult HAOS documentation for enabling/disabling encryption for your device.
-  - VM-based deployments: ensure the VM disk is encrypted at the hypervisor or host level.
-  - Container-based/dev environments: use an encrypted host filesystem or encrypted volume for `/config`.
+- A member sees their individual and shared due tasks; another member does
+  not see that individual task; neither sees unassigned tasks.
+- A completed interval task is absent for the rest of the same inclusive
+  window.
+- Repeated/concurrent completion preserves the first completion and completer
+  and returns an already-completed error.
+- Canonical daily, weekly, monthly, and custom recurrence rules expand
+  correctly; missing calendar dates/ordinals are skipped and `until` is
+  inclusive.
+- A member can manage another member's task, but a missing or unknown HA
+  service identity is rejected.
+- History identifies the completing member by readable name and never exposes
+  HA user IDs.
 
-- Basic host-level checks (may require host/SSH access):
+## Optional Home Assistant acceptance
 
-```bash
-# show block devices and mountpoints
-lsblk -o NAME,MOUNTPOINT,TYPE,SIZE
+Deploy to a disposable HA instance using the repository's deployment
+instructions in [deployment.md](../../docs/deployment.md). Reload Pyscript as
+needed. Verify the panel is served and the `pyscript.handle_request` action
+returns a direct result.
 
-# on some hosts, check for LUKS devices
-sudo cryptsetup status <device-name>
-```
+Use clearly marked test tasks and at least two dedicated member accounts:
 
-- Add a verification entry to your deployment checklist that confirms encryption is enabled for production. The `specs/001-household-chore-tracker/quickstart.md` should document how to perform this verification for your target production environment.
+1. Confirm the authenticated HA identity is mapped to a synchronized member;
+   verify a non-member or context-free call is rejected.
+2. Create individual tasks for each member, a shared task, and an unassigned
+   task. Confirm users choose readable names and task details do not expose HA
+   IDs.
+3. Check each member's Due Today summary, including the shared task exactly
+   once and no unassigned task.
+4. Complete a shared task and an interval task as one member. Confirm both
+   members see the shared occurrence closed and the interval task stays
+   hidden for the rest of its due window.
+5. Retry completion and verify the service reports already completed without
+   changing the history actor or timestamp.
+6. Verify task history, assignee/date/recurrence filters, and light/dark theme
+   behavior.
+7. Remove the clearly marked test tasks and verify cleanup.
 
-## Deploy frontend (React custom panel)
+Do not use production Home Assistant data for acceptance tests.
 
-1. Build the React app locally:
+## Production storage security checklist
 
-```bash
-cd frontend
-npm install
-npm run build   # produce `dist/` (Vite) or `build/` (CRA)
-```
+Production deployments must store the SQLite database on encrypted storage
+(encrypted disk, partition, or volume) and restrict file permissions. Resolve
+the exact path from the deployed `todo_system.config.DB_PATH`, including any
+`TODO_DB_PATH` override; do not infer it from this guide or move the file.
 
-2. Copy the build output to HA `www` directory. Example using `scp` (or use Samba):
+- [ ] Confirm the resolved database file exists at the expected configured
+  path.
+- [ ] Restrict access to the database file (recommended mode `600`) and verify
+  the owner and permissions.
+- [ ] Confirm the underlying HAOS disk, VM disk, or host volume is encrypted.
+- [ ] Ensure backups retain the same encryption protection.
+- [ ] Record these checks in the production deployment checklist.
 
-```bash
-# from your dev machine
-scp -r dist/* user@homeassistant:/config/www/todo-system/
-```
+Host-level checks vary by installation. For Linux hosts, `lsblk -o
+NAME,MOUNTPOINT,TYPE,SIZE` can help identify the filesystem/device; consult the
+HAOS or host documentation to verify encryption. Do not copy the configured
+database to an unencrypted location for inspection.
 
-3. Add a `panel_custom` entry to `configuration.yaml` (restart HA after editing).
-The module registers a custom element that receives Home Assistant's `hass`
-object and provides its authenticated service API to the React app:
+## Contract and data details
 
-```yaml
-panel_custom:
-  - name: todo-system-panel
-    sidebar_title: "Chore Tracker"
-    sidebar_icon: mdi:clipboard-check
-    url_path: todo-system
-    module_url: /local/todo-system/panel.js
-```
-
-4. If you prefer a one-shot deployment, run the helper script from the repository root:
-
-```bash
-./scripts/deploy_to_ha.sh
-```
-
-> In practice, the script expects the Home Assistant target path to be available via the `HA_CONFIG_DIR` environment variable or the default `/config` mount.
-
-`deploy_to_ha.sh` also invokes `deploy_todo_services.sh`. To redeploy only the
-task services, run `./scripts/deploy_todo_services.sh` directly.
-
-4. Restart Home Assistant and open the new sidebar entry "Chore Tracker".
-
-## Validate (end-to-end)
-
-1. Open the custom panel in the HA UI.
-2. Ensure Pyscript logs show the task service entry point and backend package loaded.
-3. Use the UI to create a recurrence type that has passed the isolated backend
-   checks below and confirm it appears in "Due Today" when appropriate. A
-   successful service call alone does not demonstrate recurrence support.
-
-## Verify the service contract
-
-- The frontend calls `pyscript.handle_request` and consumes the direct service
-  response. It does not use a `todo_system.request` service or wait for a
-  `todo_response` event.
-- A create request nests task fields under `params.task`. In Home Assistant's
-  service dialog, use service `pyscript.handle_request` and data:
-
-```json
-{
-  "action": "create_task",
-  "params": {
-    "task": {
-      "title": "Test chore",
-      "due_date": "2026-12-28"
-    }
-  }
-}
-```
-
-- The target frontend/service contract sends a recurrence rule as a JSON
-  object, which the backend validates and stores as JSON text. The backend
-  still expands only legacy `interval_days` rules into due occurrences; the
-  broader recurrence forms and modes in `spec.md` need expansion support and
-  isolated tests before they can be used as working schedules. Explicit
-  excluded dates are deferred beyond the MVP.
-- A task must use exactly one schedule form: `due_date`, the
-  `start_due_date`/`end_due_date` interval, or `start_due_date` with
-  `recurrence_rule`. For recurring tasks, `recurrence_rule.until` is inclusive.
-
-- For production deployments, ensure the configured database storage is
-  encrypted and that backups preserve that protection.
-
-## Local and deployed validation
-
-- Run backend and frontend tests locally. Backend tests must import the
-  recovered `todo_system` package from
-  `ha/horacio_tailored_components/todo_system_backend/`, use a temporary
-  database, and pass its path explicitly. Tests that import the separate
-  `ha.pyscripts` package do not verify the deployed backend.
-- For test-only database selection, set `TODO_DB_PATH` to a disposable path
-  before running the backend suite. This override is for isolated tests only;
-  it must not be used to redirect or migrate the configured production
-  database. Initialize and exercise only the temporary SQLite file, and remove
-  it after the test run.
-- Verify actual backend behavior for task CRUD, due selection, completion,
-  history, users, recurrence, and invalid inputs. Include a non-recurring task
-  due on the tested date and confirm that completion of an ineligible date is
-  rejected. Check persisted state as well as response values. Never run these
-  checks against, recreate, or migrate the configured database.
-- Use mocked Home Assistant calls for frontend tests; mocks must match the
-  documented service name, arguments, and direct response.
-- For a deployed integration smoke test, open the panel in Home Assistant using
-  a dedicated test user and use clearly marked test tasks. Clean up the test
-  tasks after verification.
-
-## Notes and troubleshooting
-
-- If the panel shows a blank page after configuring `panel_custom`, check `home-assistant.log` for errors and ensure the `index.html` path is correct under `/config/www/todo-system/`.
-- Ensure the Pyscript integration is enabled and check its logs for import or syntax errors.
+See [services.md](./contracts/services.md) for request/response shapes and
+authentication behavior, and [data-model.md](./data-model.md) for assignment,
+completion, migration, and recurrence storage. All API requests carry task
+parameters only; Home Assistant supplies the caller context outside of
+`params`.

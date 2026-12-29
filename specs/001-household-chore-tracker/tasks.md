@@ -1,16 +1,27 @@
 # Tasks: Household Chore Tracker
 
-**Input**: Reviewed `spec.md`, `plan.md`, `data-model.md`, `contracts/services.md`, `research.md`, and `quickstart.md`
+**Input**: Updated design documents in `specs/001-household-chore-tracker/`
 
-**Prerequisites**: Feature 001 reviewed design artifacts
+**Prerequisites**: `plan.md`, `spec.md`, `data-model.md`,
+`contracts/services.md`, `research.md`, and `quickstart.md`
 
-**Tests**: This task list includes focused backend, frontend, integration, and Playwright tests because the reviewed plan makes test-first and automated QA mandatory.
+**Progress**: T001-T013 were completed before this update and remain checked.
+The remaining tasks reflect the gaps documented in the updated plan; do not
+repeat the completed transport, database-path, schedule-validation, or
+recurrence-parser work.
 
-**Organization**: Tasks are grouped by user story so each increment can be implemented and validated independently.
+**Tests**: Focused automated tests are required by the project constitution
+and the updated implementation plan. All database tests use isolated
+temporary SQLite files and pass their paths explicitly.
+
+**Organization**: Remaining work is grouped by the four user stories in
+`spec.md`. Foundational migration and caller identity work must precede the
+stories.
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-**Purpose**: Preserve the deployed source layout and establish reviewable baselines.
+**Purpose**: Preserve the repository and database conventions established by
+the completed setup work.
 
 - [X] T001 Verify the deployed Pyscript entry point remains in `ha/pyscript/todo_services.py` and the recovered backend remains in `ha/horacio_tailored_components/todo_system_backend/todo_system/`.
 - [X] T002 Verify `scripts/deploy_todo_services.sh`, `scripts/deploy_to_ha.sh`, and `scripts/deploy_assistant_actions.sh` preserve the configured database path and do not copy, recreate, or migrate the production database.
@@ -18,13 +29,13 @@
 - [X] T004 [P] Audit existing backend test fixtures and database helpers in `tests/unit/`, `tests/integration/`, and `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py`; require a separate temporary SQLite path for every database-dependent test.
 - [X] T005 [P] Confirm `todo_system.config.DB_PATH` and any `TODO_DB_PATH` override are authoritative; document the test-only override in `specs/001-household-chore-tracker/quickstart.md`.
 
-**Checkpoint**: Repository paths, database ownership, and test commands are understood before behavior changes.
+**Checkpoint**: Repository paths, database ownership, and test commands are
+understood before behavior changes.
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
-**Purpose**: Establish the reviewed service and recurrence contract shared by every story.
-
-**CRITICAL**: No user-story work should begin until this phase completes.
+**Purpose**: Keep the completed transport foundation and add the schema and
+authenticated caller context required by every story.
 
 - [X] T006 Replace the unsupported event/request transport in `frontend/src/services/haConnector.ts` with `pyscript.handle_request` using `{ action, params }`, consume direct results, and reject call failures.
 - [X] T007 Extend the action union and direct-result types in `frontend/src/services/haConnector.ts` for `list_due`, `create_task`, `update_task`, `delete_task`, `complete_occurrence`, `get_task_history`, `list_tasks`, `list_users`, and `create_user`.
@@ -34,208 +45,163 @@
 - [X] T011 [P] Update `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts` to use JSON-object `recurrence_rule` payloads while serializing only in the backend against the existing SQLite text field.
 - [X] T012 [P] Update `specs/001-household-chore-tracker/contracts/services.md` with final direct-result shapes for `list_tasks`, history date filters, eligible completion, and schedule validation.
 - [X] T013 [P] Update `specs/001-household-chore-tracker/data-model.md` to distinguish canonical recurrence validation/storage from pending occurrence expansion; no production schema change is required.
+- [ ] T014 [P] Add temporary-database migration regression cases in `tests/unit/test_tasks_crud.py` for preserving existing task/occurrence rows, backfilling assigned rows as `individual`, null-assignee rows as `unassigned`, and leaving historical completion actors null.
+- [ ] T015 Add the additive assignment-scope and completion-actor migration in `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py`; preserve schema history and existing data without touching the configured production database.
+- [ ] T016 [P] Add `handle_request` context tests in `tests/unit/test_pyscript_entrypoint.py` for missing, unknown, and synchronized Home Assistant users, and verify a caller ID in request params is never trusted.
+- [ ] T017 Enforce synchronized-member identity before every user-facing action in `ha/pyscript/todo_services.py`; derive it only from Pyscript's injected service context, reject missing/non-member callers, pass the resolved caller ID explicitly to backend operations, and keep user synchronization as the source of membership.
 
-**Checkpoint**: Direct Pyscript transport, schedule validation, recurrence parsing, and temporary-database conventions are established.
+**Checkpoint**: The schema migration is verified against temporary databases,
+and every panel action requires an authenticated synchronized household member.
 
 ## Phase 3: User Story 1 - Due Today (Priority: P1) MVP
 
-**Goal**: Show exactly the task occurrences applicable to the selected household-local date.
+**Goal**: Show only open occurrences applicable to the household-local date,
+including personal assignment visibility and canonical fixed recurrence.
 
-**Independent Test**: Seed a single-date task, an inclusive interval, a recurring task, and an unrelated task; verify only eligible occurrences render on the chosen date.
+**Independent Test**: With two household members and a temporary database,
+query a selected date containing a single-date task, an interval task,
+matching and non-matching recurrence tasks, individual/shared/unassigned
+assignments, and an unrelated task. Verify the exact deduplicated personal
+result for each member.
 
-### Tests for User Story 1
+- [ ] T018 [P] [US1] Add isolated backend cases in `tests/unit/test_list_due.py` for one-time dates, inclusive interval boundaries, canonical fixed recurrence matches, non-matches, and task/date deduplication.
+- [ ] T019 [P] [US1] Add frontend regressions in `frontend/src/components/DueList.test.tsx` for the requested household-local date, direct `list_due` results, loading/empty/error states, and rejected service calls.
+- [ ] T020 [US1] Implement canonical fixed recurrence expansion in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py` for daily, ISO-weekday weekly, monthly day, and monthly weekday-of-month rules; honor inclusive `until`, skip absent dates/ordinals, deduplicate results, and retain legacy `interval_days`.
+- [ ] T021 [US1] Update `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:list_due` to return only open eligible task/date pairs, filter individual tasks to the caller and shared tasks to all members, omit unassigned tasks, and avoid exposing HA IDs.
+- [ ] T022 [US1] Update `frontend/src/pages/DueToday.tsx`, `frontend/src/components/DueList.tsx`, and `frontend/src/components/OccurrenceRow.tsx` to use a household-local `YYYY-MM-DD` date and render the direct response with readable assignment and recurrence details.
+- [ ] T023 [US1] Add a browser-mocked Due Today journey in `tests/e2e/due-today.spec.ts` that verifies date selection, individual/shared/unassigned visibility, recurrence, and one displayed row per applicable task.
 
-- [ ] T014 [P] [US1] Add Vitest regressions in `frontend/src/components/DueList.test.tsx` for direct `pyscript.handle_request` `list_due` results, loading/empty/error states, and rejected-call handling.
-- [ ] T015 [P] [US1] Add a Playwright journey in `tests/e2e/due-today.spec.ts` with a browser-side HA service mock that returns only one-time, interval, and recurring occurrences eligible for the selected date.
-- [ ] T016 [P] [US1] Add temporary-database backend tests in `tests/unit/test_list_due.py` for explicit due dates, inclusive interval boundaries, recurrence matches, deduplication, and unrelated tasks.
-- [ ] T017 [P] [US1] Add integration coverage in `tests/integration/test_assistant_actions.py` or a focused task integration test that creates a task through `handle_request` and then reads it through `list_due` using an isolated database path.
-
-### Implementation for User Story 1
-
-- [ ] T018 [US1] Update `frontend/src/pages/DueToday.tsx` and `frontend/src/components/DueList.tsx` to use one household-local `YYYY-MM-DD` date, call `list_due` with it, and avoid UTC `toISOString()` date shifts.
-- [ ] T019 [US1] Update `frontend/src/components/DueList.tsx` to consume direct `{ date, occurrences }` results and deduplicate `(task_id, due_date)` items defensively.
-- [ ] T020 [US1] Update `frontend/src/components/OccurrenceRow.tsx` to show assignee, task details, recurrence context, and a completion action for eligible occurrences.
-- [ ] T021 [US1] Correct `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:list_due` to select explicit dates, inclusive intervals, and recurrence matches against the requested date without duplicate task/date pairs.
-- [ ] T022 [US1] Persist and return occurrence completion metadata in `occurrences` for an eligible date while retaining `occurrence_id: null` for implicitly computed open occurrences.
-- [ ] T023 [US1] Run the focused User Story 1 frontend/backend tests and stop if date selection or applicable-task filtering remains inaccurate.
-
-**Checkpoint**: Due Today independently returns only eligible occurrences for the selected household-local date.
+**Checkpoint**: Due Today returns and renders the exact open occurrences for
+the authenticated member and selected household-local date.
 
 ## Phase 4: User Story 2 - Create Recurrent Task (Priority: P1)
 
-**Goal**: Create supported recurring tasks once, persist canonical rules, and return to Due Today predictably.
+**Goal**: Create recurring tasks using the canonical JSON format, including
+fixed and completion-relative custom intervals, without duplicate submission.
 
-**Independent Test**: Create a weekly Monday task and verify future Mondays are generated and today appears when Monday matches.
+**Independent Test**: Create representative daily, weekly, monthly, and
+custom interval rules; verify the stored rule and successive generated dates,
+including completion-relative behavior and an inclusive `until`.
 
-### Tests for User Story 2
+- [ ] T024 [P] [US2] Extend `tests/unit/test_recurrence.py` for five successive dates of each supported frequency, custom N-day/week/month intervals, `after_completion`, inclusive `until`, missing calendar dates/ordinals, and legacy compatibility.
+- [ ] T025 [P] [US2] Add form regressions in `frontend/src/pages/CreateTask.test.tsx` for canonical recurrence payloads, successful save, duplicate-submit prevention, and Back/Cancel without persistence.
+- [ ] T026 [US2] Update canonical rule validation and implement completion-relative custom interval expansion in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`; accept only selector-free custom intervals for `after_completion` and use the latest completion date supplied by `tasks_utils.py`.
+- [ ] T027 [US2] Extend `frontend/src/pages/CreateTask.tsx` with recurrence controls for daily, ISO weekday, monthly day, monthly weekday-of-month, custom N-day/week/month intervals, fixed/after-completion mode, and inclusive `until`.
+- [ ] T028 [P] [US2] Add a create-and-expand integration regression in `tests/integration/test_assistant_actions.py` using a temporary database to verify canonical JSON persistence and the direct created-task result.
 
-- [ ] T024 [P] [US2] Add Vitest regressions in `frontend/src/pages/CreateTask.test.tsx` for recurring-rule form state, nested `params.task` submission, successful refresh/navigation, and Back/Cancel side-effect-free navigation.
-- [ ] T025 [P] [US2] Add Playwright coverage in `tests/e2e/due-today.spec.ts` for a stateful browser-side create/list round trip and exactly one `create_task` call.
-- [ ] T026 [P] [US2] Add recurrence unit tests in `tests/unit/test_recurrence.py` for daily, weekly weekday, monthly day, monthly weekday-of-month, custom N-day, custom N-week, and custom N-month rules.
-- [ ] T027 [P] [US2] Extend `tests/unit/test_recurrence.py` for `fixed_interval` independence from completion, `after_completion` completion-relative behavior, inclusive `until`, short-month skips, missing ordinal skips, and duplicate elimination.
-- [ ] T028 [P] [US2] Extend `tests/unit/test_tasks_crud.py` for JSON-object recurrence persistence, legacy `interval_days` readability, schedule conflicts, invalid rules, and exactly-one database row.
+**Checkpoint**: Supported recurring tasks are created once and expand correctly
+in the backend without breaking legacy recurrence rows.
 
-### Implementation for User Story 2
+## Phase 5: User Story 4 - Assign Tasks (Priority: P1)
 
-- [ ] T029 [US2] Implement daily recurrence expansion in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`, preserving legacy `interval_days` fixed intervals.
-- [ ] T030 [US2] Implement Monday-based weekly recurrence with ISO `byweekday` selectors and inclusive `until` in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`.
-- [ ] T031 [US2] Implement monthly `bymonthday` and monthly `byweekday` plus `bysetpos` expansion in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`, skipping absent dates rather than clamping.
-- [ ] T032 [US2] Implement custom N-day, N-week, and N-month fixed and completion-relative modes in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`.
-- [ ] T033 [US2] Serialize canonical recurrence JSON objects in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:create_task` and return the documented object shape to callers.
-- [ ] T034 [US2] Add recurrence controls and validation to `frontend/src/pages/CreateTask.tsx` for daily, weekday, monthly day, monthly weekday-of-month, custom intervals, mode, and inclusive until.
-- [ ] T035 [US2] Prevent duplicate submissions in `frontend/src/pages/CreateTask.tsx`, use Back/Cancel router navigation to `/` without persistence, and refresh or navigate predictably after success.
-- [ ] T036 [US2] Verify `ha/pyscript/todo_services.py` routes `params.task` to `todo_system.tasks_utils.create_task` and returns the direct created-task result.
-- [ ] T037 [US2] Run the focused recurrence, task CRUD, frontend, and Playwright tests and correct only failures that leave recurrence unsupported or task creation unreliable.
+**Goal**: Assign tasks to current members, shared scope, or unassigned scope;
+provide task discovery and readable, attributed completion history.
 
-**Checkpoint**: Supported recurrence types persist once and generate accurate future occurrences; Back/Cancel have no side effects.
+**Independent Test**: As two synchronized members, create and update all three
+assignment scopes, list/filter tasks, complete an eligible occurrence, and
+verify readable names and history without HA IDs.
 
-## Phase 5: User Story 3 - Flexible Due Interval (Priority: P2)
+- [ ] T029 [P] [US4] Add user synchronization and safe-projection cases in `tests/unit/test_users.py` for current-member lookup, readable names, stale/unknown users, and results that do not expose HA IDs.
+- [ ] T030 [P] [US4] Add isolated task CRUD cases in `tests/unit/test_tasks_crud.py` for valid individual/shared/unassigned assignments, unknown assignee rejection, and failed updates leaving stored values unchanged.
+- [ ] T031 [US4] Update `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py` and `ha/pyscript/todo_services.py` to synchronize readable member names and return only the documented name/username fields from `list_users`.
+- [ ] T032 [US4] Extend `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:create_task` and `update_task` to persist explicit assignment scope, resolve individual assignees to current internal IDs, reject invalid scope/assignee combinations, and project only readable assignment values.
+- [ ] T033 [US4] Implement `list_tasks` in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` with documented assignment-scope, assignee, applicable-date, recurrence, limit, and offset filters and readable task projections.
+- [ ] T034 [US4] Extend `get_task_history` in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` with inclusive date filters and readable completer names while retaining bounded pagination and null actors for legacy rows.
+- [ ] T035 [US4] Update `ha/pyscript/todo_services.py:handle_request` to dispatch documented task-list/history filters and pass the authenticated caller ID and resolved `db_path` explicitly to all affected backend helpers; remove panel-facing `create_user` identity creation.
+- [ ] T036 [US4] Add current-member assignment selection and scope controls in `frontend/src/pages/CreateTask.tsx`; submit readable assignee names and render scope/name labels without requesting or displaying HA IDs.
+- [ ] T037 [US4] Add task list and task detail/history routes in `frontend/src/App.tsx` and implement their pages under `frontend/src/pages/` with assignment/date/recurrence filters, pagination, readable completion actors, and completion refresh.
+- [ ] T038 [US4] Add browser-mocked assignment and history journeys in `tests/e2e/due-today.spec.ts` for two members, readable names, list filters, completion actor display, and absence of HA IDs.
 
-**Goal**: Let a task be open for every date in an inclusive due interval.
+**Checkpoint**: Any authenticated household member can manage tasks; assignment
+controls personal Due Today visibility only, and task/history results stay
+readable and bounded.
 
-**Independent Test**: Create a task from 2026-06-14 through 2026-06-17 and verify it is visible and completable on each inclusive date.
+## Phase 6: User Story 3 - Flexible Due Interval (Priority: P2)
 
-### Tests for User Story 3
+**Goal**: Treat an inclusive due interval as one actionable occurrence that
+can be completed once on any eligible date.
 
-- [ ] T038 [P] [US3] Add Vitest coverage in `frontend/src/pages/CreateTask.test.tsx` for interval entry, start/end validation, exactly-one schedule selection, and rejected submission of conflicting schedules.
-- [ ] T039 [P] [US3] Add temporary-database tests in `tests/unit/test_intervals.py` for inclusive lower/upper boundaries, invalid ranges, interval completion, and interval exclusion outside the range.
-- [ ] T040 [P] [US3] Add Playwright coverage in `tests/e2e/due-today.spec.ts` for an interval task appearing on each inclusive date and absent before/after the interval.
+**Independent Test**: Create an interval from 2026-06-14 through 2026-06-17;
+verify it appears on each inclusive date, can be completed on any one of them,
+is absent for the rest of the window, and rejects out-of-range or repeated
+completion without modifying the first record.
 
-### Implementation for User Story 3
+- [ ] T039 [P] [US3] Add interval form cases in `frontend/src/pages/CreateTask.test.tsx` for start/end validation, mutually exclusive schedules, and invalid-range rejection.
+- [ ] T040 [P] [US3] Add temporary-database interval regressions in `tests/unit/test_intervals.py` and `tests/unit/test_complete_occurrence.py` for inclusive boundaries, completion on any eligible date, window-wide suppression, repeated/concurrent attempts, and preservation of the first completion.
+- [ ] T041 [US3] Extend `frontend/src/pages/CreateTask.tsx` with explicit single-date and inclusive interval schedule selection and validation while keeping schedule forms mutually exclusive.
+- [ ] T042 [US3] Update `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:list_due` to suppress an interval task after any occurrence in its inclusive window has been completed.
+- [ ] T043 [US3] Make `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:complete_occurrence` validate schedule eligibility and atomically persist the authenticated caller in `completed_by_ha_user_id`; complete one interval occurrence across its window and reject repeats/concurrent attempts without changing the first timestamp or actor.
+- [ ] T044 [US3] Wire the eligible occurrence completion action and refresh behavior in `frontend/src/components/OccurrenceRow.tsx` and `frontend/src/pages/DueToday.tsx`; add the inclusive-window browser journey in `tests/e2e/due-today.spec.ts`.
 
-- [ ] T041 [US3] Add interval-specific start/end fields and mutually exclusive schedule controls to `frontend/src/pages/CreateTask.tsx`.
-- [ ] T042 [US3] Validate interval ordering and schedule exclusivity in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:create_task` and `update_task`.
-- [ ] T043 [US3] Ensure `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:list_due` applies the interval on household-local dates inclusively and deduplicates an interval/recurrence overlap.
-- [ ] T044 [US3] Run the interval frontend, backend, and Playwright tests; verify completion on an eligible interval date and rejection outside the interval.
+**Checkpoint**: Completing an interval occurrence closes the whole window and
+preserves the first completion record.
 
-**Checkpoint**: Due intervals are mutually exclusive with other schedules and open on every inclusive date.
+## Phase 7: Polish & Cross-Cutting Concerns
 
-## Phase 6: User Story 4 - Task Completion, History, and Filtering (Priority: P2)
+**Purpose**: Align theme behavior, documentation, and final automated validation.
 
-**Goal**: Add task discovery, details/history, eligible completion, and assignee/date/recurrence filtering.
+- [ ] T045 [P] Add light/dark Home Assistant theme assertions across Due Today, create, list, and detail routes in `tests/e2e/due-today.spec.ts`.
+- [ ] T046 Update `frontend/src/styles/ha-theme.css` and `frontend/src/App.tsx` to use active Home Assistant theme tokens consistently across all routes.
+- [ ] T047 [P] Reconcile implemented behavior and final service shapes in `specs/001-household-chore-tracker/contracts/services.md`, `specs/001-household-chore-tracker/data-model.md`, and `specs/001-household-chore-tracker/quickstart.md`; retain the encrypted-storage and restricted-permissions checklist.
+- [ ] T048 [P] Run `npm --prefix frontend test -- --run` and resolve regressions in `frontend/src/` tests for the completed user stories.
+- [ ] T049 [P] Run `python3 -m pytest tests/unit/test_list_due.py tests/unit/test_tasks_crud.py tests/unit/test_intervals.py tests/unit/test_recurrence.py tests/unit/test_complete_occurrence.py tests/unit/test_users.py tests/unit/test_pyscript_entrypoint.py tests/integration/test_assistant_actions.py` with temporary databases.
+- [ ] T050 [P] Run `npm --prefix frontend run build` and `npm run test:e2e`; verify the frontend compiles and the critical local journeys use only browser-side Home Assistant mocks.
+- [ ] T051 Perform the optional deployed Home Assistant smoke test only with a dedicated test user and clearly marked tasks, following `specs/001-household-chore-tracker/quickstart.md`; do not use production data.
 
-**Independent Test**: Filter the task list, open task details, complete an eligible occurrence, and verify the persisted completion is paginated in history.
+**Checkpoint**: Contracts, tests, theme behavior, deployment notes, and
+implementation agree; optional live validation does not touch production data.
 
-### Tests for User Story 4
+## Dependencies & Execution Order
 
-- [ ] T045 [P] [US4] Add Vitest coverage for a task-list route and direct `list_tasks` response in `frontend/src/pages/` and `frontend/src/components/`.
-- [ ] T046 [P] [US4] Add task-detail/history frontend unit coverage for task details, pagination, `from_date`/`to_date` filters, and completion refresh.
-- [ ] T047 [P] [US4] Add temporary-database tests in `tests/unit/test_complete_occurrence.py` for eligible one-time, interval, fixed recurrence, and completion-relative recurrence dates plus rejected ineligible dates.
-- [ ] T048 [P] [US4] Add history and task-list backend tests in `tests/unit/test_tasks_crud.py` for pagination, inclusive completion-date bounds, assignee filtering, date applicability, and recurrence filtering.
-- [ ] T049 [P] [US4] Add Playwright journeys in `tests/e2e/due-today.spec.ts` for task-list filtering, details/history navigation, and completion with a direct service mock.
+### Phase Dependencies
 
-### Implementation for User Story 4
+- Phase 1 and completed tasks T001-T013 remain closed; no setup or transport work is reopened.
+- Phase 2 migration (T014-T015) and caller identity enforcement (T016-T017) block all user stories.
+- User stories proceed in priority order after Phase 2; work within a story follows test → implementation → independent validation.
+- Polish tasks depend on the implementation they validate; T051 is optional and requires a dedicated HA test environment.
 
-- [ ] T050 [US4] Add `list_tasks` to `ha/pyscript/todo_services.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` with assignee, applicable date, recurrence, limit, and offset filters.
-- [ ] T051 [US4] Extend `get_task_history` in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/pyscript/todo_services.py` with inclusive `from_date` and `to_date` filters while preserving pagination.
-- [ ] T052 [US4] Add a strict eligible-date check to `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:complete_occurrence` so arbitrary task/date pairs are rejected.
-- [ ] T053 [US4] Extend `pyscript.handle_request` in `ha/pyscript/todo_services.py` to pass `task_id`, eligible date, history bounds, and task-list filters to the backend explicitly.
-- [ ] T054 [US4] Add `/tasks` and `/tasks/:taskId` routes in `frontend/src/App.tsx` with navigation from Due Today and task creation.
-- [ ] T055 [US4] Add task-list UI in `frontend/src/pages/` for assignee, applicable date, and recurring/non-recurring filters with pagination.
-- [ ] T056 [US4] Add task-detail/history UI in `frontend/src/pages/` for task details, assignee, schedule, inclusive history date filters, pagination, and eligible occurrence completion.
-- [ ] T057 [US4] Run task-list, history, completion, and Playwright tests using temporary databases and browser mocks; stop if an ineligible completion or history contract is not verified.
+### User Story Dependencies
 
-**Checkpoint**: Users can discover tasks, inspect history, filter records, and complete only eligible occurrences.
+- **US1 (P1)** starts after T015 and T017. T020 supplies canonical fixed recurrence matching used by the due view; T021-T023 then complete the personal summary.
+- **US2 (P1)** starts after T020 and Phase 2. Completion-relative expansion in T026 uses the occurrence data completed by US3; validate that path after T043 as well.
+- **US4 (P1)** starts after T015 and T017. T031-T035 establish safe assignment/task/history service behavior before the related UI and journeys in T036-T038.
+- **US3 (P2)** uses the assignment/authenticated completion path from US4, especially T035, and completes interval-wide closure after the due-list behavior in US1.
 
-## Phase 7: User Story 5 - Household Identity, Permissions, and Theme (Priority: P2)
+### Parallel Opportunities
 
-**Goal**: Enforce synchronized household membership/assignment boundaries and preserve the active Home Assistant theme.
-
-**Independent Test**: A synchronized household member can view, complete, and assign to any current member; unknown/non-member assignment is rejected; light and dark theme routes remain readable.
-
-### Tests for User Story 5
-
-- [ ] T058 [P] [US5] Add backend tests in `tests/unit/test_users.py` for household user synchronization, lookup, assignment to current members, and rejection of unknown assignees.
-- [ ] T059 [P] [US5] Add frontend tests for `list_users`, assignee selection, and rejection of service-call failures in `frontend/src/pages/CreateTask.test.tsx` and task-list/detail tests.
-- [ ] T060 [P] [US5] Add Playwright theme and navigation coverage in `tests/e2e/due-today.spec.ts` for light/dark Home Assistant CSS variables across Due Today, create, list, and detail routes.
-
-### Implementation for User Story 5
-
-- [ ] T061 [US5] Verify `ha/pyscript/todo_services.py` synchronizes authenticated Home Assistant users through `sync_users_from_ha` and exposes current members through `list_users`.
-- [ ] T062 [US5] Enforce assignee membership in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py:create_task` and `update_task`; reject assignments to unknown/non-member IDs.
-- [ ] T063 [US5] Preserve any authenticated caller context needed for view/complete authorization in `ha/pyscript/todo_services.py`; allow every synchronized household member to view and complete household tasks without roles.
-- [ ] T064 [US5] Add assignee population and selection to `frontend/src/pages/CreateTask.tsx` and task filtering/detail UI using `list_users`.
-- [ ] T065 [US5] Update `frontend/src/styles/ha-theme.css` to use Home Assistant light/dark CSS variables for surfaces, text, dividers, inputs, success/error states, and primary actions.
-- [ ] T066 [US5] Remove fixed page/card colors that conceal dark mode from `frontend/src/styles/ha-theme.css` and verify navigation is consistent in `frontend/src/App.tsx`.
-- [ ] T067 [US5] Run the permissions, theme, and route-focused frontend/unit/Playwright suites; verify no fixed fallback colors override active theme tokens.
-
-**Checkpoint**: Household permissions are enforced in the backend and every route follows the active Home Assistant theme.
-
-## Phase 8: Cross-Cutting Documentation and Validation
-
-**Purpose**: Finish contract alignment, deployment verification, and local release checks.
-
-- [ ] T068 [P] Update `specs/001-household-chore-tracker/contracts/services.md` to match verified implemented actions and remove "planned" or "not implemented" wording.
-- [ ] T069 [P] Update `specs/001-household-chore-tracker/data-model.md` and `specs/001-household-chore-tracker/quickstart.md` with verified recurrence and encrypted-storage procedures.
-- [ ] T070 [P] Add the required production encryption-at-rest verification checklist and restricted database-permission check to `specs/001-household-chore-tracker/quickstart.md`.
-- [ ] T071 [P] Update `playwright.config.ts` to use a platform-independent Vite command that starts `frontend` on Linux and Windows.
-- [ ] T072 [P] Run `npm --prefix frontend test -- --run` and resolve only regressions in Due Today, create, recurrence, task list/detail/history, completion, or theme behavior.
-- [ ] T073 [P] Run `npm --prefix frontend run build` and verify all 001 routes compile.
-- [ ] T074 [P] Run `python3 -m pytest tests/unit/test_list_due.py tests/unit/test_tasks_crud.py tests/unit/test_intervals.py tests/unit/test_recurrence.py tests/unit/test_complete_occurrence.py tests/unit/test_users.py` with temporary databases.
-- [ ] T075 [P] Run `npm run test:e2e` with the local browser-side Home Assistant mock and confirm the critical user journeys require no live Home Assistant instance.
-- [ ] T076 Perform an optional deployed HA smoke test only with a dedicated test user and clearly marked test tasks; verify direct service calls and cleanup all test data.
-
-**Checkpoint**: 001 contracts, code, tests, deployment notes, and optional live validation are consistent.
-
-## Dependencies and Execution Order
-
-- Phase 1 setup and Phase 2 foundational work must complete before story implementation.
-- T006-T013 are shared prerequisites for all user stories.
-- US1 (T014-T023) is the MVP and should be validated independently before further frontend expansion.
-- US2 (T024-T037) and US3 (T038-T044) depend on the recurrence/schedule foundation but can proceed in parallel after foundational work.
-- US4 (T045-T057) depends on US1 completion eligibility and the shared direct service transport.
-- US5 (T058-T067) depends on `list_users` and route infrastructure, and can proceed in parallel with final documentation once its base UI exists.
-- T068-T076 are final cross-cutting validation tasks.
-
-## Parallel Opportunities
-
-- T001-T005 setup and audit tasks can run concurrently across source layout, scripts, and tests.
-- T009-T013 recurrence, schedule, and contract tasks touch separate files and can proceed in parallel.
-- T014-T017, T024-T028, T038-T040, T045-T049, and T058-T060 test each story independently and can be authored in parallel.
-- US2 recurrence implementation (T029-T32) can proceed in parallel with CreateTask form work (T034-T35) after T009-T11.
-- US4 backend additions (T050-T53) and frontend routes/components (T54-T56) can proceed in parallel after their contract is fixed.
-- US5 permissions (T061-T64) and theme work (T65-T67) can proceed in parallel.
+- T014 and T016 are independent foundational regression work; T015 follows T014 and T017 follows T016.
+- T018 and T019 cover independent backend/frontend Due Today behavior and can be authored in parallel.
+- T024 and T025 can be authored in parallel; T029 and T030 can also be authored in parallel.
+- T039 and T040 cover separate frontend/backend interval tests and can be authored in parallel.
+- T045, T047, T048, T049, and T050 affect separate files or validation targets and can run independently once their implementation dependencies are complete.
 
 ## Parallel Example: User Story 1
 
 ```text
-T014 frontend DueList Vitest regression
-T015 Playwright Due Today journey
-T016 backend temporary-database due-list tests
-T017 integration create-then-list_due test
+T018 backend Due Today regression cases in tests/unit/test_list_due.py
+T019 frontend Due Today regression cases in frontend/src/components/DueList.test.tsx
 ```
 
 ## Implementation Strategy
 
 ### MVP First (User Story 1)
 
-1. Complete Phase 1 setup and Phase 2 foundational work.
-2. Complete Phase 3 User Story 1.
-3. Stop and validate T014-T023 independently.
-4. Deploy/demo only the accurate Due Today MVP.
+1. Preserve completed work T001-T013.
+2. Complete the schema and identity prerequisites T014-T017.
+3. Implement and validate canonical fixed recurrence and personal Due Today in T018-T023.
+4. Validate the MVP independently with the temporary-database backend cases and browser-mocked Due Today journey.
 
 ### Incremental Delivery
 
-1. Deliver Due Today as the P1 MVP.
-2. Add recurring task creation and recurrence modes.
-3. Add inclusive due intervals.
-4. Add task list, detail/history, filtering, and eligible completion.
-5. Finish household permissions and theme behavior.
-6. Complete contract, documentation, and local validation.
-
-### Parallel Team Strategy
-
-1. One developer completes foundational transport and schedule validation.
-2. Developer A implements and verifies User Story 1.
-3. Developer B implements recurrence and User Story 2.
-4. Developer C implements intervals and User Story 3.
-5. Developer D implements task discovery/completion/history and User Story 4.
-6. A final pass completes household identity/theme work and cross-cutting validation.
+1. Deliver the personal Due Today view.
+2. Add recurring task creation and completion-relative custom intervals.
+3. Add assignment controls, task discovery, and attributed history.
+4. Complete inclusive interval closure and idempotent completion.
+5. Finish theme, documentation, frontend/backend tests, build, and Playwright validation.
 
 ## Notes
 
-- [P] tasks = different files or independent workstreams with no dependency on an incomplete task.
-- [US1] through [US5] labels are required only in user-story phases.
-- Setup and polish tasks have no [US] label.
-- Every task description uses exact repository paths and the strict checklist format.
-- Keep `todo_system.config.DB_PATH` authoritative; never run migrations or tests against a production database.
+- `[P]` marks tasks that can proceed independently in different files or validation targets.
+- `[US1]` through `[US4]` map directly to the four stories in `specs/001-household-chore-tracker/spec.md`; setup, foundational, and polish tasks have no story label.
+- Preserve `[X]` on T001-T013 to retain completed progress. All new task lines use sequential IDs, checklist status, story labels where required, and concrete repository paths.
+- Keep `todo_system.config.DB_PATH` authoritative; tests and migrations must never use or inspect the configured production database.
