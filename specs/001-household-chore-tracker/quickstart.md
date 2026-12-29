@@ -152,6 +152,11 @@ task services, run `./scripts/deploy_todo_services.sh` directly.
   `ha/horacio_tailored_components/todo_system_backend/`, use a temporary
   database, and pass its path explicitly. Tests that import the separate
   `ha.pyscripts` package do not verify the deployed backend.
+- For test-only database selection, set `TODO_DB_PATH` to a disposable path
+  before running the backend suite. This override is for isolated tests only;
+  it must not be used to redirect or migrate the configured production
+  database. Initialize and exercise only the temporary SQLite file, and remove
+  it after the test run.
 - Verify actual backend behavior for task CRUD, due selection, completion,
   history, users, recurrence, and invalid inputs. Include a non-recurring task
   due on the tested date and confirm that completion of an ineligible date is

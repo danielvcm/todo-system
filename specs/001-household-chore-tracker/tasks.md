@@ -12,11 +12,11 @@
 
 **Purpose**: Preserve the deployed source layout and establish reviewable baselines.
 
-- [ ] T001 Verify the deployed Pyscript entry point remains in `ha/pyscript/todo_services.py` and the recovered backend remains in `ha/horacio_tailored_components/todo_system_backend/todo_system/`.
-- [ ] T002 Verify `scripts/deploy_todo_services.sh`, `scripts/deploy_to_ha.sh`, and `scripts/deploy_assistant_actions.sh` preserve the configured database path and do not copy, recreate, or migrate the production database.
-- [ ] T003 [P] Audit existing frontend package scripts in `package.json` and `frontend/package.json`; add or reuse only scripts needed for focused unit, build, and Playwright validation.
-- [ ] T004 [P] Audit existing backend test fixtures and database helpers in `tests/unit/`, `tests/integration/`, and `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py`; require a separate temporary SQLite path for every database-dependent test.
-- [ ] T005 [P] Confirm `todo_system.config.DB_PATH` and any `TODO_DB_PATH` override are authoritative; document the test-only override in `specs/001-household-chore-tracker/quickstart.md`.
+- [X] T001 Verify the deployed Pyscript entry point remains in `ha/pyscript/todo_services.py` and the recovered backend remains in `ha/horacio_tailored_components/todo_system_backend/todo_system/`.
+- [X] T002 Verify `scripts/deploy_todo_services.sh`, `scripts/deploy_to_ha.sh`, and `scripts/deploy_assistant_actions.sh` preserve the configured database path and do not copy, recreate, or migrate the production database.
+- [X] T003 [P] Audit existing frontend package scripts in `package.json` and `frontend/package.json`; add or reuse only scripts needed for focused unit, build, and Playwright validation.
+- [X] T004 [P] Audit existing backend test fixtures and database helpers in `tests/unit/`, `tests/integration/`, and `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py`; require a separate temporary SQLite path for every database-dependent test.
+- [X] T005 [P] Confirm `todo_system.config.DB_PATH` and any `TODO_DB_PATH` override are authoritative; document the test-only override in `specs/001-household-chore-tracker/quickstart.md`.
 
 **Checkpoint**: Repository paths, database ownership, and test commands are understood before behavior changes.
 

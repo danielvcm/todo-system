@@ -2,8 +2,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from ha.pyscripts.todo_db import run_migrations
-from ha.pyscripts.todo_services import create_task, list_due
+from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import run_migrations
+from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils import create_task, list_due
 
 
 class TestIntervals(unittest.TestCase):

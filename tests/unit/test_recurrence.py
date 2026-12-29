@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timedelta
-from ha.pyscripts.recurrence import parse_recurrence, expand
+from ha.horacio_tailored_components.todo_system_backend.todo_system.recurrence import parse_recurrence, expand
 
 
 class TestRecurrence(unittest.TestCase):
