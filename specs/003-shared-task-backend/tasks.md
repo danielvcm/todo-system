@@ -10,7 +10,7 @@
 
 **Purpose**: Establish the compatibility and caller inventory before changing runtime code.
 
-- [ ] T001 Record the panel and assistant service names, payload/result contracts, current operation callers, legacy imports, deploy steps, configured notification target, and rollback requirements in `specs/003-shared-task-backend/contracts/shared-task-operations.md`, checking `ha/pyscript/todo_services.py`, `ha/pyscript/assistant_actions.py`, `ha/pyscripts/`, `ha/assistant_actions.yaml`, `scripts/deploy_assistant_actions.sh`, and `scripts/deploy_todo_services.sh`.
+- [X] T001 Record the panel and assistant service names, payload/result contracts, current operation callers, legacy imports, deploy steps, configured notification target, and rollback requirements in `specs/003-shared-task-backend/contracts/shared-task-operations.md`, checking `ha/pyscript/todo_services.py`, `ha/pyscript/assistant_actions.py`, `ha/pyscripts/`, `ha/assistant_actions.yaml`, `scripts/deploy_assistant_actions.sh`, and `scripts/deploy_todo_services.sh`.
 
 ## Phase 2: Foundational
 

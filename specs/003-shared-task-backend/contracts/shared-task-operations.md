@@ -44,6 +44,64 @@ The panel does not need a view for every operation in this feature, but its
 service function must invoke the reusable operation directly without
 invoking assistant-only confirmation, intent handling, or result projection.
 
+## Phase 1 compatibility inventory
+
+This is the source baseline recorded before runtime changes:
+
+- **Panel**: `frontend/src/services/haConnector.ts` calls
+  `pyscript.handle_request` with `{action, params}` and expects the action result
+  directly in the service response. The current dispatcher in
+  `ha/pyscript/todo_services.py` handles `list_due`, `create_task`,
+  `update_task`, `delete_task`, `complete_occurrence`, `get_task_history`,
+  `list_users`, and `list_tasks`. The frontend action type also declares
+  `create_user`, which the dispatcher does not handle. The planned shared
+  `search_tasks` and `get_operational_status` actions are not currently
+  dispatched.
+- **Assistant**: `ha/assistant_actions.yaml` invokes these eight
+  response-only Pyscript services: `todo_list_household_members` (no fields),
+  `todo_search_tasks` (query, assignee username, schedule status, reference
+  date, include-completed flag), `todo_create_task` (task details, assignment,
+  date/window, recurrence), `todo_get_due_tasks` (date), `todo_complete_task`
+  (task ID and optional due date), `todo_update_task` (task ID and optional
+  task/assignment/schedule/recurrence fields), `todo_delete_task` (task ID and
+  confirmation), and `todo_get_task_history` (task ID, limit, offset). The
+  current direct decorators are in `ha/pyscript/assistant_actions.py`; helper
+  results use `{status: "ok", data: ...}` or
+  `{status: "error", error: ...}`. The wrappers currently do not accept
+  injected caller context.
+- **Legacy imports and callers**: `ha/pyscript/assistant_actions.py` imports
+  `pyscripts.assistant_actions`. That module imports the legacy
+  `pyscripts.todo_services` and other `ha/pyscripts/` modules. Tests still
+  import the legacy package in `tests/unit/test_assistant_actions.py`,
+  `tests/integration/test_assistant_actions.py`, and
+  `tests/unit/test_users.py`. The deployed source package contains
+  `assistant_actions.py`, `todo_services.py`, `todo_db.py`, `_utils.py`,
+  `config.py`, and `recurrence.py`.
+- **Deployment baseline**: `scripts/deploy_todo_services.sh` installs
+  `ha/pyscript/todo_services.py` and the canonical backend. The separate
+  `scripts/deploy_assistant_actions.sh` installs
+  `ha/pyscript/assistant_actions.py`, copies `ha/pyscripts/` to
+  `/config/pyscript/modules/pyscripts/`, installs the backend, and copies
+  `ha/assistant_actions.yaml` to `/config/scripts/assistant_actions.yaml`.
+  Both support rsync or SCP and neither copies or migrates the database. The
+  assistant deploy script's database notice checks `${HA_CONFIG_DIR}/data/todo.sqlite`
+  and mentions `TODO_DB_PATH`; it does not verify the canonical package's
+  resolved `todo_system.config.DB_PATH`.
+- **Notification target**: No concrete Home Assistant notification service
+  name or notification-service configuration was found in the repository
+  sources. The target remains deployment-specific and must be confirmed before
+  operational alerts are enabled; it must not be inferred from a service
+  request or logged task data.
+- **Rollback requirement**: Before changing deployed providers, save copies of
+  the active Pyscript entrypoints, the legacy module bundle, and assistant
+  script definitions. After compatibility checks, deploy the merged canonical
+  entrypoint/backend, disable the stale provider before reload, remove only the
+  obsolete module bundle, reload Pyscript/scripts, and verify the panel plus
+  all eight assistant services. If verification fails, restore the saved
+  service files, module bundle, and script definitions, then reload. Neither
+  deployment nor rollback may move, copy, recreate, migrate, or change the
+  configured database.
+
 ## Panel service contract
 
 - **Domain/service**: `pyscript.handle_request`
