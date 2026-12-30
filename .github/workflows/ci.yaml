@@ -29,7 +29,17 @@ jobs:
       - name: Install pytest
         run: pip install pytest
       - name: Run Python tests
-        run: pytest -q tests/unit
+        run: >
+          python3 -m pytest -q
+          tests/unit/test_list_due.py
+          tests/unit/test_tasks_crud.py
+          tests/unit/test_intervals.py
+          tests/unit/test_recurrence.py
+          tests/unit/test_complete_occurrence.py
+          tests/unit/test_users.py
+          tests/unit/test_pyscript_entrypoint.py
+          tests/unit/test_assistant_actions.py
+          tests/integration/test_assistant_actions.py
 
   frontend-tests:
     runs-on: ubuntu-latest
@@ -46,6 +56,27 @@ jobs:
       - name: Run frontend tests
         working-directory: frontend
         run: npm run test -- --run
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
       - name: Lint frontend
         working-directory: frontend
         run: npm run lint
+
+  e2e-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install repository dependencies
+        run: npm ci
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: Run E2E tests
+        run: npm run test:e2e

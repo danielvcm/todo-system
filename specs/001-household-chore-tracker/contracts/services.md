@@ -86,7 +86,7 @@ not Home Assistant IDs.
 - Params: `{ task_id }`
 - Deletes the selected task and its dependent occurrence history according to
   the existing foreign-key behavior.
-- Result: `{ deleted_id }`
+- Result: `{ deleted_id, title }`
 
 ### `complete_occurrence`
 
@@ -99,7 +99,7 @@ not Home Assistant IDs.
 - A repeated or concurrent completion returns an already-completed error and
   does not add another completion or change the original actor/timestamp.
 - Result:
-  `{ completed: { occurrence_id, task_id, due_date, completed_at, completed_by_username } }`
+  `{ completed: { occurrence_id, task_id, due_date, completed_at, completed_by_username }, already_completed }`
 
 ### `skip_occurrence` (Feature 003)
 

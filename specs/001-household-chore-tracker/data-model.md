@@ -62,8 +62,7 @@ schedule. For recurrence, `start_due_date` is the anchor and optional
 
 - `id` INTEGER PRIMARY KEY AUTOINCREMENT
 - `task_id` INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
-- `due_date` TEXT NOT NULL -- scheduled date, or actual completion date for
-  an interval occurrence
+- `due_date` TEXT NOT NULL -- scheduled date (or original `tasks.due_date` / `tasks.end_due_date` for overdue one-time/interval completions, or `window_start` for recurring completions)
 - `completed_at` TEXT NULL
 - `completed_by_ha_user_id` TEXT NULL -- internal HA user ID for new completions
 - `data` TEXT NULL -- JSON metadata; Feature 003 stores additive `state: "skipped"`, `skipped_at`, and internal `skipped_by_ha_user_id` keys for skipped recurring occurrences without adding columns

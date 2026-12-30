@@ -146,14 +146,14 @@ preserves the first completion record.
 
 **Purpose**: Align theme behavior, documentation, and final automated validation.
 
-- [ ] T045 [P] Add light/dark Home Assistant theme assertions across Due Today, create, list, and detail routes in `tests/e2e/due-today.spec.ts`.
-- [ ] T046 Update `frontend/src/styles/ha-theme.css` and `frontend/src/App.tsx` to use active Home Assistant theme tokens consistently across all routes.
-- [ ] T047 [P] Reconcile implemented behavior and final service shapes in `specs/001-household-chore-tracker/contracts/services.md`, `specs/001-household-chore-tracker/data-model.md`, and `specs/001-household-chore-tracker/quickstart.md`; retain the encrypted-storage and restricted-permissions checklist.
-- [ ] T048 [P] Run `npm --prefix frontend test -- --run` and resolve regressions in `frontend/src/` tests for the completed user stories.
-- [ ] T049 [P] Run `python3 -m pytest tests/unit/test_list_due.py tests/unit/test_tasks_crud.py tests/unit/test_intervals.py tests/unit/test_recurrence.py tests/unit/test_complete_occurrence.py tests/unit/test_users.py tests/unit/test_pyscript_entrypoint.py tests/unit/test_assistant_actions.py tests/integration/test_assistant_actions.py` with temporary databases (includes Feature 003 cross-interface, skip, observability, and deploy regressions).
-- [ ] T050 [P] Run `npm --prefix frontend run build` and `npm run test:e2e`; verify the frontend compiles and the critical local journeys use only browser-side Home Assistant mocks.
+- [X] T045 [P] Add light/dark Home Assistant theme assertions across Due Today, create, list, and detail routes in `tests/e2e/due-today.spec.ts`.
+- [X] T046 Update `frontend/src/styles/ha-theme.css` and `frontend/src/App.tsx` to use active Home Assistant theme tokens consistently across all routes.
+- [X] T047 [P] Reconcile implemented behavior and final service shapes in `specs/001-household-chore-tracker/contracts/services.md`, `specs/001-household-chore-tracker/data-model.md`, and `specs/001-household-chore-tracker/quickstart.md`; retain the encrypted-storage and restricted-permissions checklist.
+- [X] T048 [P] Run `npm --prefix frontend test -- --run` and resolve regressions in `frontend/src/` tests for the completed user stories.
+- [X] T049 [P] Run `python3 -m pytest tests/unit/test_list_due.py tests/unit/test_tasks_crud.py tests/unit/test_intervals.py tests/unit/test_recurrence.py tests/unit/test_complete_occurrence.py tests/unit/test_users.py tests/unit/test_pyscript_entrypoint.py tests/unit/test_assistant_actions.py tests/integration/test_assistant_actions.py` with temporary databases (includes Feature 003 cross-interface, skip, observability, and deploy regressions).
+- [X] T050 [P] Run `npm --prefix frontend run build` and `npm run test:e2e`; verify the frontend compiles and the critical local journeys use only browser-side Home Assistant mocks.
 - [ ] T051 Perform the optional deployed Home Assistant smoke test only with a dedicated test user and clearly marked tasks, following `specs/001-household-chore-tracker/quickstart.md`; do not use production data.
-- [ ] T052 Verify CI pipeline configuration runs the automated test suites from `T048`–`T050` and blocks merges on failing gates (Constitution Principle III).
+- [X] T052 Verify CI pipeline configuration runs the automated test suites from `T048`–`T050` and blocks merges on failing gates (Constitution Principle III).
 
 **Checkpoint**: Contracts, tests, theme behavior, deployment notes, and
 implementation agree; optional live validation does not touch production data.

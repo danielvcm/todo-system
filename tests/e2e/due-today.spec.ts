@@ -354,3 +354,135 @@ test('task list and detail/history routes support filters, pagination, and reada
   expect(bodyText).not.toContain('ha-user');
   expect(bodyText).not.toContain('assignee_ha_user_id');
 });
+
+test('light and dark Home Assistant theme tokens apply across all routes', async ({ page }) => {
+  await page.addInitScript(() => {
+    const task = {
+      id: 1,
+      title: 'Theme check chore',
+      description: 'Verify light and dark theme tokens',
+      assignment_scope: 'shared',
+      assignee_username: null,
+      due_date: '2026-06-15',
+      start_due_date: null,
+      end_due_date: null,
+      recurrence_rule: null,
+      meta: null
+    };
+    window.hass = {
+      callService: async (_domain, _service, payload) => {
+        const request = payload as { action: string; params: Record<string, unknown> };
+        if (request.action === 'list_due') {
+          return { response: { date: request.params.date, occurrences: [] } };
+        }
+        if (request.action === 'list_users') {
+          return { response: { users: [{ username: 'Alex' }] } };
+        }
+        if (request.action === 'list_tasks') {
+          return { response: { total: 1, limit: 10, offset: 0, tasks: [task] } };
+        }
+        if (request.action === 'get_task_history') {
+          return { response: { task_id: 1, total: 0, limit: 10, offset: 0, occurrences: [] } };
+        }
+        throw new Error(`Unsupported test action: ${request.action}`);
+      }
+    };
+  });
+
+  const themes = [
+    {
+      name: 'light',
+      vars: {
+        '--primary-background-color': 'rgb(250, 250, 250)',
+        '--ha-card-background': 'rgb(255, 255, 255)',
+        '--card-background-color': 'rgb(255, 255, 255)',
+        '--primary-text-color': 'rgb(33, 33, 33)',
+        '--primary-color': 'rgb(3, 169, 244)',
+        '--text-primary-color': 'rgb(255, 255, 255)',
+        '--mdc-theme-surface': 'rgb(255, 255, 255)'
+      }
+    },
+    {
+      name: 'dark',
+      vars: {
+        '--primary-background-color': 'rgb(17, 17, 17)',
+        '--ha-card-background': 'rgb(28, 28, 28)',
+        '--card-background-color': 'rgb(28, 28, 28)',
+        '--primary-text-color': 'rgb(225, 225, 225)',
+        '--primary-color': 'rgb(3, 169, 244)',
+        '--text-primary-color': 'rgb(255, 255, 255)',
+        '--mdc-theme-surface': 'rgb(36, 36, 36)'
+      }
+    }
+  ];
+
+  for (const theme of themes) {
+    await page.goto('http://127.0.0.1:4173/');
+    await expect(page.getByRole('heading', { name: /due today/i })).toBeVisible();
+
+    await page.evaluate((vars) => {
+      for (const [key, value] of Object.entries(vars)) {
+        document.documentElement.style.setProperty(key, value);
+      }
+    }, theme.vars);
+
+    const routeChecks: Array<{
+      name: string;
+      navigate?: () => Promise<void>;
+      heading: RegExp;
+    }> = [
+      { name: '/', heading: /due today/i },
+      {
+        name: '/create',
+        navigate: () => page.getByRole('link', { name: /create task/i }).click(),
+        heading: /create task/i
+      },
+      {
+        name: '/tasks',
+        navigate: async () => {
+          await page.getByRole('button', { name: /cancel/i }).click();
+          await expect(page.getByRole('heading', { name: /due today/i })).toBeVisible();
+          await page.getByRole('link', { name: /all tasks/i }).click();
+        },
+        heading: /household tasks/i
+      },
+      {
+        name: '/tasks/1',
+        navigate: () => page.getByRole('link', { name: 'Theme check chore' }).click(),
+        heading: /theme check chore/i
+      }
+    ];
+
+    for (const route of routeChecks) {
+      if (route.navigate) {
+        await route.navigate();
+      }
+      await expect(page.getByRole('heading', { name: route.heading })).toBeVisible();
+
+      const styles = await page.evaluate(() => {
+        const appShell = document.querySelector('.app-shell');
+        const card = document.querySelector('.card');
+        const input = document.querySelector('input, select, textarea');
+        return {
+          appBg: appShell ? getComputedStyle(appShell).backgroundColor : '',
+          appColor: appShell ? getComputedStyle(appShell).color : '',
+          cardBg: card ? getComputedStyle(card).backgroundColor : '',
+          inputColor: input ? getComputedStyle(input).color : ''
+        };
+      });
+
+      expect(styles.appBg, `${theme.name} app background on ${route.name}`).toBe(
+        theme.vars['--primary-background-color']
+      );
+      expect(styles.appColor, `${theme.name} app text on ${route.name}`).toBe(
+        theme.vars['--primary-text-color']
+      );
+      expect(styles.cardBg, `${theme.name} card background on ${route.name}`).toBe(
+        theme.vars['--ha-card-background']
+      );
+      expect(styles.inputColor, `${theme.name} input text on ${route.name}`).toBe(
+        theme.vars['--primary-text-color']
+      );
+    }
+  }
+});
