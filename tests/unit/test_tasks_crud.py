@@ -9,6 +9,7 @@ from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils 
     delete_task,
     get_task_history,
     list_due,
+    list_tasks,
     update_task,
 )
 
@@ -342,6 +343,89 @@ class TestTasksCRUD(unittest.TestCase):
                     )
                 ],
             )
+
+    def test_list_tasks_filters_pagination_and_readable_projections(self):
+        from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils import (
+            complete_occurrence,
+        )
+
+        with sqlite3.connect(self.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO users(ha_user_id, username, data) VALUES (?, ?, ?)",
+                [
+                    ("ha-alice", "alice", '{"name": "Alice"}'),
+                    ("ha-bob", "", '{"name": "Bob"}'),
+                ],
+            )
+
+        t1 = create_task(
+            {
+                "title": "Alice one-time",
+                "assignment_scope": "individual",
+                "assignee_username": "alice",
+                "due_date": "2026-06-15",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+        t2 = create_task(
+            {
+                "title": "Shared interval",
+                "assignment_scope": "shared",
+                "start_due_date": "2026-06-14",
+                "end_due_date": "2026-06-17",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+        t3 = create_task(
+            {
+                "title": "Unassigned recurring",
+                "assignment_scope": "unassigned",
+                "start_due_date": "2026-06-15",
+                "recurrence_rule": {"freq": "daily", "interval": 1},
+            },
+            db_path=self.db_path,
+        )["created_id"]
+        t4 = create_task(
+            {
+                "title": "Bob recurring",
+                "assignment_scope": "individual",
+                "assignee_ha_user_id": "ha-bob",
+                "start_due_date": "2026-06-15",
+                "recurrence_rule": {"freq": "weekly", "interval": 1, "byweekday": [1]},
+            },
+            db_path=self.db_path,
+        )["created_id"]
+
+        all_page1 = list_tasks(limit=2, offset=0, db_path=self.db_path)
+        all_page2 = list_tasks(limit=2, offset=2, db_path=self.db_path)
+        self.assertEqual(all_page1["total"], 4)
+        self.assertEqual([t["id"] for t in all_page1["tasks"]], [t1, t2])
+        self.assertEqual([t["id"] for t in all_page2["tasks"]], [t3, t4])
+        self.assertEqual(all_page1["tasks"][0]["assignee_username"], "alice")
+        self.assertEqual(all_page2["tasks"][1]["assignee_username"], "Bob")
+        self.assertNotIn("assignee_ha_user_id", all_page1["tasks"][0])
+        self.assertNotIn("ha-alice", repr(all_page1))
+        self.assertNotIn("ha-bob", repr(all_page2))
+
+        shared_only = list_tasks(assignment_scope="shared", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in shared_only["tasks"]], [t2])
+
+        alice_only = list_tasks(assignee_username="alice", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in alice_only["tasks"]], [t1])
+
+        recurring_only = list_tasks(recurrence="recurring", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in recurring_only["tasks"]], [t3, t4])
+
+        non_recurring_only = list_tasks(recurrence="non_recurring", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in non_recurring_only["tasks"]], [t1, t2])
+
+        on_june_15 = list_tasks(date="2026-06-15", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in on_june_15["tasks"]], [t1, t2, t3, t4])
+
+        # Completing interval task t2 makes it not applicable on remaining interval dates
+        complete_occurrence(t2, "2026-06-15", db_path=self.db_path, caller_ha_user_id="ha-alice")
+        on_june_16 = list_tasks(date="2026-06-16", db_path=self.db_path)
+        self.assertEqual([t["id"] for t in on_june_16["tasks"]], [t3])
 
 
 if __name__ == "__main__":

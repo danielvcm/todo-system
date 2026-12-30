@@ -28,6 +28,7 @@ from todo_system.tasks_utils import (
     delete_task,
     get_task_history,
     list_due,
+    list_tasks,
     next_pending_recurrence_date,
     skip_occurrence,
     update_task,
@@ -1151,6 +1152,8 @@ def _handle_request_impl(action: str, params: dict, context=None) -> dict:
                 params.get("task_id"),
                 int(params.get("limit", 50)),
                 int(params.get("offset", 0)),
+                from_date=params.get("from_date"),
+                to_date=params.get("to_date"),
                 db_path=path,
                 caller_ha_user_id=caller_ha_user_id,
             ))
@@ -1159,7 +1162,19 @@ def _handle_request_impl(action: str, params: dict, context=None) -> dict:
                 db_path=path,
                 caller_ha_user_id=caller_ha_user_id,
             ))
-        if action in ("search_tasks", "list_tasks"):
+        if action == "list_tasks":
+            return _redact_home_assistant_ids(list_tasks(
+                assignee_username=params.get("assignee_username"),
+                assignment_scope=params.get("assignment_scope"),
+                date=params.get("date"),
+                recurrence=params.get("recurrence", "any"),
+                query=params.get("query"),
+                limit=int(params.get("limit", 50)),
+                offset=int(params.get("offset", 0)),
+                db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
+            ))
+        if action == "search_tasks":
             assignee_id = params.get("assignee_ha_user_id")
             if params.get("assignee_username") is not None:
                 assignee_id = resolve_current_member(
@@ -1169,8 +1184,7 @@ def _handle_request_impl(action: str, params: dict, context=None) -> dict:
                 query=params.get("query"),
                 assignee_ha_user_id=assignee_id,
                 schedule_status=params.get("schedule_status", "any"),
-                reference_date=params.get("reference_date")
-                or (params.get("date") if action == "list_tasks" else None),
+                reference_date=params.get("reference_date"),
                 include_completed=params.get("include_completed", False),
                 limit=params.get("limit", 10),
                 db_path=path,

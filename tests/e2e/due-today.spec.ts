@@ -224,3 +224,133 @@ test('shared work is visible to both members and can be completed or skipped', a
     new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   );
 });
+
+test('task list and detail/history routes support filters, pagination, and readable actors without HA IDs', async ({ page }) => {
+  await page.addInitScript(() => {
+    const tasks = Array.from({ length: 12 }, (_, index) => {
+      const id = index + 1;
+      return {
+        id,
+        title: id === 1 ? 'Water plants' : id === 12 ? 'Page two chore' : `Household chore ${id}`,
+        description: id === 1 ? 'Balcony pots' : null,
+        assignment_scope: id % 3 === 0 ? 'shared' : id % 2 === 0 ? 'unassigned' : 'individual',
+        assignee_username: id % 3 === 0 || id % 2 === 0 ? null : id === 1 ? 'Alex' : 'Sam',
+        due_date: id % 4 === 0 ? null : '2026-06-15',
+        start_due_date: id % 4 === 0 ? '2026-06-15' : null,
+        end_due_date: null,
+        recurrence_rule: id % 4 === 0 ? { freq: 'weekly', interval: 1, byweekday: [1] } : null,
+        meta: null
+      };
+    });
+    const historyByTask: Record<number, Array<{
+      occurrence_id: number;
+      task_id: number;
+      due_date: string;
+      completed_at: string;
+      completed_by_username: string | null;
+    }>> = {
+      1: [
+        {
+          occurrence_id: 101,
+          task_id: 1,
+          due_date: '2026-06-01',
+          completed_at: '2026-06-01T09:00:00+00:00',
+          completed_by_username: null
+        }
+      ]
+    };
+
+    window.hass = {
+      callService: async (_domain, _service, payload) => {
+        const request = payload as { action: string; params: Record<string, unknown> };
+        if (request.action === 'list_due') {
+          return { response: { date: request.params.date, occurrences: [] } };
+        }
+        if (request.action === 'list_users') {
+          return { response: { users: [{ username: 'Alex' }, { username: 'Sam' }] } };
+        }
+        if (request.action === 'list_tasks') {
+          const scope = request.params.assignment_scope as string | undefined;
+          const assignee = request.params.assignee_username as string | undefined;
+          const recurrence = (request.params.recurrence as string | undefined) ?? 'any';
+          const limit = Number(request.params.limit ?? 50);
+          const offset = Number(request.params.offset ?? 0);
+          const filtered = tasks.filter((t) => {
+            if (scope && t.assignment_scope !== scope) return false;
+            if (assignee && t.assignee_username !== assignee) return false;
+            if (recurrence === 'recurring' && !t.recurrence_rule) return false;
+            if (recurrence === 'non_recurring' && t.recurrence_rule) return false;
+            return true;
+          });
+          return {
+            response: {
+              total: filtered.length,
+              limit,
+              offset,
+              tasks: filtered.slice(offset, offset + limit)
+            }
+          };
+        }
+        if (request.action === 'get_task_history') {
+          const taskId = Number(request.params.task_id);
+          const fromDate = request.params.from_date as string | undefined;
+          const toDate = request.params.to_date as string | undefined;
+          const all = historyByTask[taskId] ?? [];
+          const filtered = all.filter((item) => {
+            if (fromDate && item.due_date < fromDate) return false;
+            if (toDate && item.due_date > toDate) return false;
+            return true;
+          });
+          return {
+            response: {
+              task_id: taskId,
+              total: filtered.length,
+              limit: Number(request.params.limit ?? 10),
+              offset: Number(request.params.offset ?? 0),
+              occurrences: filtered
+            }
+          };
+        }
+        if (request.action === 'complete_occurrence') {
+          const taskId = Number(request.params.task_id);
+          const dueDate = String(request.params.due_date);
+          const list = historyByTask[taskId] ?? (historyByTask[taskId] = []);
+          const created = {
+            occurrence_id: 200 + list.length,
+            task_id: taskId,
+            due_date: dueDate,
+            completed_at: '2026-06-15T14:00:00+00:00',
+            completed_by_username: 'Alex'
+          };
+          list.unshift(created);
+          return { response: { completed: created, already_completed: false } };
+        }
+        throw new Error(`Unsupported test action: ${request.action}`);
+      }
+    };
+  });
+
+  await page.goto('http://127.0.0.1:4173/');
+  await page.getByRole('link', { name: /all tasks/i }).click();
+  await expect(page.getByRole('heading', { name: /household tasks/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Water plants' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('link', { name: 'Page two chore' })).toBeVisible();
+
+  await page.getByLabel('Assignment scope').selectOption('individual');
+  await page.getByLabel('Assignee').selectOption('Alex');
+  await expect(page.getByRole('link', { name: 'Water plants' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Page two chore' })).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'Water plants' }).click();
+  await expect(page.getByRole('heading', { name: 'Water plants' })).toBeVisible();
+  await expect(page.getByText(/Unknown member/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Mark complete' }).click();
+  await expect(page.getByText(/Completed by Alex/)).toBeVisible();
+
+  const bodyText = await page.locator('body').innerText();
+  expect(bodyText).not.toContain('ha-user');
+  expect(bodyText).not.toContain('assignee_ha_user_id');
+});

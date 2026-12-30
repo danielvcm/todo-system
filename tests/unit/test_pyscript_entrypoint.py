@@ -572,7 +572,7 @@ class TestPyscriptEntryPoint(unittest.TestCase):
             search = self.call_as_member("search_tasks", {"query": "Panel operation"})
             due = self.call_as_member("list_due", {"date": "2026-06-27"})
             self.assertEqual(members["users"][0]["username"], "member-one")
-            self.assertEqual(tasks["tasks"][0]["task_id"], task_id)
+            self.assertEqual(tasks["tasks"][0]["id"], task_id)
             self.assertEqual(search["tasks"][0]["task_id"], task_id)
             self.assertEqual(search["tasks"][0]["assignee_usernames"], ["member-one"])
             self.assertEqual(due["occurrences"][0]["task_id"], task_id)

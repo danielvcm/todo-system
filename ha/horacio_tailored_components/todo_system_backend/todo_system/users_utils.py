@@ -28,6 +28,19 @@ def create_user(ha_user_id: str, username: str, db_path: Optional[str] = None) -
         user_id = cur.lastrowid
     return {"created_id": user_id, "ha_user_id": ha_user_id, "username": username}
 
+def readable_username(username: Optional[str], data: object = None) -> Optional[str]:
+    """Return non-empty username or fall back to display name in user metadata."""
+    if isinstance(username, str) and username.strip():
+        return username.strip()
+    parsed = safe_json_loads(data) if isinstance(data, str) else data
+    if isinstance(parsed, dict):
+        for key in ("name", "display_name", "username"):
+            candidate = parsed.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+    return None
+
+
 def list_users(
     db_path: Optional[str] = None,
     caller_ha_user_id: Optional[str] = None,
@@ -42,7 +55,7 @@ def list_users(
             {
                 "id": r[0],
                 "ha_user_id": r[1],
-                "username": r[2],
+                "username": readable_username(r[2], r[3]),
                 "data": safe_json_loads(r[3]) if r[3] else None,
             }
             for r in rows

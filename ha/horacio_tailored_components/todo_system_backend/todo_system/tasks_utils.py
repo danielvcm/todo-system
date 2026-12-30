@@ -890,35 +890,224 @@ def list_due(
     return {"date": target_date, "occurrences": occurrences_out}
 
 
+def _task_applicable_on_date(
+    task_row: dict,
+    occurrences: list[tuple[str, Optional[str], Optional[str]]],
+    target_date: str,
+) -> bool:
+    """Return whether a task is applicable on target_date (excluding completed intervals)."""
+    completed_dates = {
+        occ_due for occ_due, completed_at, _data in occurrences if completed_at is not None
+    }
+    skipped_dates = {
+        occ_due for occ_due, _completed_at, data in occurrences if _is_skipped(data)
+    }
+    due_date = task_row.get("due_date")
+    start_date = task_row.get("start_due_date")
+    end_date = task_row.get("end_due_date")
+    rule = task_row.get("recurrence_rule")
+
+    if due_date:
+        return due_date == target_date and due_date not in completed_dates
+    if start_date and end_date:
+        if not (start_date <= target_date <= end_date):
+            return False
+        return not any(start_date <= d <= end_date for d in completed_dates)
+    if start_date and rule is not None:
+        if rule.get("mode") == "after_completion":
+            completion_dates = [
+                completed_at
+                for _occ_due, completed_at, _data in occurrences
+                if completed_at is not None
+            ]
+            completion_dates.extend(
+                _occurrence_metadata(data).get("skipped_at", occ_due)
+                for occ_due, _completed_at, data in occurrences
+                if _is_skipped(data)
+            )
+            if completion_dates:
+                next_due = next_after_completion_due_date(
+                    {
+                        **task_row,
+                        "_completion_dates": completion_dates,
+                    }
+                )
+                return next_due == target_date
+        window = recurrence_window(task_row, target_date)
+        if window is None:
+            return False
+        window_start = window[0].isoformat()
+        return window_start not in completed_dates and window_start not in skipped_dates
+    return False
+
+
+def list_tasks(
+    assignee_username: Optional[str] = None,
+    assignment_scope: Optional[str] = None,
+    date: Optional[str] = None,
+    recurrence: str = "any",
+    query: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
+    """Return paginated household tasks with filters and readable assignment projections."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise ValueError("limit must be a positive integer")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    if recurrence not in ("any", "recurring", "non_recurring"):
+        raise ValueError("recurrence must be 'any', 'recurring', or 'non_recurring'")
+    if assignment_scope == "":
+        assignment_scope = None
+    if assignment_scope is not None and assignment_scope not in ("individual", "shared", "unassigned"):
+        raise ValueError("invalid assignment_scope")
+    if date == "":
+        date = None
+    if date is not None:
+        if not isinstance(date, str):
+            raise ValueError("date must be a valid ISO date")
+        _validate_dates({"due_date": date})
+    if assignee_username == "":
+        assignee_username = None
+    target_assignee_id = None
+    if assignee_username is not None:
+        from .users_utils import resolve_current_member
+
+        target_assignee_id = resolve_current_member(
+            assignee_username, db_path=db_path
+        )["ha_user_id"]
+    query_cf = None
+    if query is not None:
+        if not isinstance(query, str):
+            raise ValueError("query must be a string")
+        if query.strip():
+            query_cf = query.strip().casefold()
+
+    from .users_utils import readable_username
+
+    with DatabaseConnection(db_path) as conn:
+        user_rows = conn.execute(
+            "SELECT ha_user_id, username, data FROM users"
+        ).fetchall()
+        usernames = {
+            ha_id: readable_username(uname, udata)
+            for ha_id, uname, udata in user_rows
+            if ha_id
+        }
+        task_rows = conn.execute(
+            "SELECT id, title, description, assignment_scope, assignee_ha_user_id, "
+            "due_date, start_due_date, end_due_date, recurrence_rule, meta "
+            "FROM tasks ORDER BY id ASC"
+        ).fetchall()
+        matching = []
+        for trow in task_rows:
+            task_id = trow[0]
+            title = trow[1]
+            scope = trow[3] or "unassigned"
+            assignee_id = trow[4]
+            parsed_rule = parse_recurrence(trow[8]) if trow[8] else None
+            if assignment_scope is not None and scope != assignment_scope:
+                continue
+            if target_assignee_id is not None and (
+                scope != "individual" or assignee_id != target_assignee_id
+            ):
+                continue
+            if recurrence == "recurring" and parsed_rule is None:
+                continue
+            if recurrence == "non_recurring" and parsed_rule is not None:
+                continue
+            if query_cf is not None and query_cf not in title.casefold():
+                continue
+
+            projected = {
+                "id": task_id,
+                "title": title,
+                "description": trow[2],
+                "assignment_scope": scope,
+                "assignee_username": usernames.get(assignee_id) if scope == "individual" else None,
+                "due_date": trow[5],
+                "start_due_date": trow[6],
+                "end_due_date": trow[7],
+                "recurrence_rule": parsed_rule,
+                "meta": safe_json_loads(trow[9]) if trow[9] else None,
+            }
+            if date is not None:
+                occ_rows = conn.execute(
+                    "SELECT due_date, completed_at, data FROM occurrences WHERE task_id = ?",
+                    (task_id,),
+                ).fetchall()
+                if not _task_applicable_on_date(projected, occ_rows, date):
+                    continue
+            matching.append(projected)
+
+    total = len(matching)
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "tasks": matching[offset : offset + limit],
+    }
+
+
 def get_task_history(
     task_id: int,
     limit: int = 50,
     offset: int = 0,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     db_path: Optional[str] = None,
     caller_ha_user_id: Optional[str] = None,
 ) -> dict:
     """Return paginated completed occurrences for a task."""
     if not task_id:
         raise ValueError("task_id required")
-    if limit <= 0:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         raise ValueError("limit must be a positive integer")
-    if offset < 0:
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise ValueError("offset must be a non-negative integer")
+    if from_date == "":
+        from_date = None
+    if to_date == "":
+        to_date = None
+    if from_date is not None:
+        if not isinstance(from_date, str):
+            raise ValueError("from_date must be a valid ISO date")
+        _validate_dates({"due_date": from_date})
+    if to_date is not None:
+        if not isinstance(to_date, str):
+            raise ValueError("to_date must be a valid ISO date")
+        _validate_dates({"due_date": to_date})
+    if from_date is not None and to_date is not None and from_date > to_date:
+        raise ValueError("from_date must be <= to_date")
+
+    from .users_utils import readable_username
 
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
         cur.execute("SELECT 1 FROM tasks WHERE id = ?", (task_id,))
         if cur.fetchone() is None:
             raise ValueError("task does not exist")
-        # fetch completed occurrences
+
+        where_clauses = ["occurrences.task_id = ?", "occurrences.completed_at IS NOT NULL"]
+        where_params: list = [task_id]
+        if from_date is not None:
+            where_clauses.append("occurrences.due_date >= ?")
+            where_params.append(from_date)
+        if to_date is not None:
+            where_clauses.append("occurrences.due_date <= ?")
+            where_params.append(to_date)
+        where_sql = " AND ".join(where_clauses)
+
         cur.execute(
             "SELECT occurrences.id, occurrences.task_id, occurrences.due_date, "
-            "occurrences.completed_at, users.username "
+            "occurrences.completed_at, users.username, users.data "
             "FROM occurrences LEFT JOIN users "
             "ON users.ha_user_id = occurrences.completed_by_ha_user_id "
-            "WHERE occurrences.task_id = ? AND occurrences.completed_at IS NOT NULL "
-            "ORDER BY occurrences.due_date DESC LIMIT ? OFFSET ?",
-            (task_id, limit, offset),
+            f"WHERE {where_sql} "
+            "ORDER BY occurrences.due_date DESC, occurrences.completed_at DESC LIMIT ? OFFSET ?",
+            (*where_params, limit, offset),
         )
         rows = cur.fetchall()
         occurrences = [
@@ -927,14 +1116,13 @@ def get_task_history(
                 "task_id": r[1],
                 "due_date": r[2],
                 "completed_at": r[3],
-                "completed_by_username": r[4],
+                "completed_by_username": readable_username(r[4], r[5]),
             }
             for r in rows
         ]
-        # also get total count
         cur.execute(
-            "SELECT COUNT(*) FROM occurrences WHERE task_id = ? AND completed_at IS NOT NULL",
-            (task_id,),
+            f"SELECT COUNT(*) FROM occurrences WHERE {where_sql}",
+            tuple(where_params),
         )
         total = cur.fetchone()[0]
 

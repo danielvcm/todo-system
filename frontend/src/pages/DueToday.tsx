@@ -31,6 +31,9 @@ function DueToday() {
               onChange={(event) => setSelectedDate(event.target.value)}
             />
           </label>
+          <Link className="secondary-button" to="/tasks">
+            {messages.allTasks}
+          </Link>
           <Link className="primary-button" to="/create">
             {messages.createTask}
           </Link>

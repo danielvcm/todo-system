@@ -44,5 +44,22 @@ export const messages = {
   saving: 'Saving…',
   cancel: 'Cancel',
   requiredTitle: 'Title is required',
-  invalidInterval: 'End date must be on or after the start date.'
+  invalidInterval: 'End date must be on or after the start date.',
+  allTasks: 'All tasks',
+  tasksTitle: 'Household tasks',
+  taskNotFound: 'Task not found.',
+  tasksLoadError: 'We could not load the task list right now.',
+  historyLoadError: 'We could not load completion history right now.',
+  noTasks: 'No tasks match the current filters.',
+  noHistory: 'No completed occurrences yet.',
+  historyTitle: 'Completion history',
+  fromDateLabel: 'From date',
+  toDateLabel: 'To date',
+  unknownMember: 'Unknown member',
+  previousPage: 'Previous',
+  nextPage: 'Next',
+  saveAssignment: 'Update assignment',
+  assignmentUpdated: 'Assignment updated.',
+  completeForDate: 'Complete occurrence',
+  occurrenceDateLabel: 'Occurrence date'
 };

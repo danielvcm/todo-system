@@ -589,6 +589,59 @@ class TestCompleteOccurrence(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(after, before)
 
+    def test_task_history_date_filters_and_display_name_fallback(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO users(ha_user_id, username, data) VALUES (?, ?, ?)",
+                [
+                    ("ha-alice", "Alice", '{"name": "Alice Display"}'),
+                    ("ha-bob", "", '{"name": "Bob Display"}'),
+                ],
+            )
+        task_id = create_task({"title": "Filtered history"}, db_path=self.db_path)["created_id"]
+        complete_occurrence(
+            task_id, "2026-06-10", db_path=self.db_path, caller_ha_user_id="ha-alice"
+        )
+        complete_occurrence(
+            task_id, "2026-06-15", db_path=self.db_path, caller_ha_user_id="ha-bob"
+        )
+        complete_occurrence(
+            task_id, "2026-06-20", db_path=self.db_path, caller_ha_user_id="ha-alice"
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO occurrences(task_id, due_date, completed_at) VALUES (?, ?, ?)",
+                (task_id, "2026-06-05", "2026-06-05T10:00:00+00:00"),
+            )
+
+        filtered = get_task_history(
+            task_id,
+            from_date="2026-06-10",
+            to_date="2026-06-15",
+            db_path=self.db_path,
+        )
+        self.assertEqual(filtered["total"], 2)
+        self.assertEqual(
+            [(o["due_date"], o["completed_by_username"]) for o in filtered["occurrences"]],
+            [("2026-06-15", "Bob Display"), ("2026-06-10", "Alice")],
+        )
+
+        legacy_only = get_task_history(
+            task_id,
+            to_date="2026-06-05",
+            db_path=self.db_path,
+        )
+        self.assertEqual(legacy_only["total"], 1)
+        self.assertIsNone(legacy_only["occurrences"][0]["completed_by_username"])
+
+        with self.assertRaises(ValueError):
+            get_task_history(
+                task_id,
+                from_date="2026-06-20",
+                to_date="2026-06-10",
+                db_path=self.db_path,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
