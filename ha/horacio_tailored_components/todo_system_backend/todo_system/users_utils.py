@@ -59,7 +59,7 @@ def get_user_by_username(
         return None
     with DatabaseConnection(db_path) as conn:
         rows = conn.execute(
-            "SELECT ha_user_id, username FROM users WHERE username = ?",
+            "SELECT ha_user_id, username FROM users WHERE username = ? COLLATE NOCASE",
             (username,),
         ).fetchall()
     if len(rows) != 1:

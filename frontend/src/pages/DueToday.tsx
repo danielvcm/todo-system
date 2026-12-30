@@ -1,8 +1,19 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import DueList from '../components/DueList';
 import { messages } from '../i18n/en';
 
+function localIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function DueToday() {
+  const [selectedDate, setSelectedDate] = useState(localIsoDate);
+
   return (
     <main className="page-shell">
       <section className="card page-header" aria-labelledby="due-today-title">
@@ -13,14 +24,19 @@ function DueToday() {
         <div className="page-header__actions">
           <label className="input-group" htmlFor="date-picker">
             <span>{messages.dueDateLabel}</span>
-            <input id="date-picker" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
+            <input
+              id="date-picker"
+              type="date"
+              value={selectedDate}
+              onChange={(event) => setSelectedDate(event.target.value)}
+            />
           </label>
           <Link className="primary-button" to="/create">
             {messages.createTask}
           </Link>
         </div>
       </section>
-      <DueList />
+      <DueList queryDate={selectedDate} />
     </main>
   );
 }

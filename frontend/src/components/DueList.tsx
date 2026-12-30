@@ -18,14 +18,27 @@ interface OccurrenceItem {
   };
 }
 
-function DueList() {
+function localIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+interface DueListProps {
+  queryDate?: string;
+}
+
+function DueList({ queryDate: queryDateProp }: DueListProps) {
   const [items, setItems] = useState<OccurrenceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const [reload, setReload] = useState(0);
-  const [queryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [defaultQueryDate] = useState(localIsoDate);
+  const queryDate = queryDateProp ?? defaultQueryDate;
 
   useEffect(() => {
     let isMounted = true;

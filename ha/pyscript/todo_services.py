@@ -604,6 +604,8 @@ def todo_update_task(
             or recurrence_until is not None
         ):
             if recurrence_interval_days is None and current_rule is None:
+                if recurrence_mode is not None:
+                    raise ValueError("recurrence_mode requires an existing recurrence")
                 raise ValueError("recurrence_until requires an existing recurrence")
             if recurrence_interval_days is None and recurrence_mode is None:
                 recurrence = dict(current_rule)

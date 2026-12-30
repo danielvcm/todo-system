@@ -251,11 +251,13 @@ This is the source baseline recorded before runtime changes:
   fixed recurrence resumes at the first scheduled
   window strictly after the local action date, skipping backlog. An
   after-completion recurrence uses the local completion or skip date as its
-  anchor. Weekend-window intervals anchor on the Saturday of the weekend span
-  with the smallest day-distance from the action date; equal-distance ties go
-  to the following weekend, then the configured number of weeks is added.
-- Existing recurrence rule forms, inclusive `until`, missing-date skips, and
-  legacy `interval_days` behavior remain supported. Skip is invalid for
+  anchor. Weekly and monthly after-completion rules anchor on the period
+  window `[earliest, latest]` with the smallest day-distance from the action
+  date; equal-distance ties go to the following window, then the configured
+  number of weeks or months is added.
+- Existing recurrence rule forms, inclusive `until`, clamped missing monthly
+  days/ordinals (both `fixed_interval` and `after_completion`), and legacy
+  `interval_days` behavior remain supported. Skip is invalid for
   non-recurring, completed, already-skipped, or unknown occurrences.
 - Repeated or concurrent completion reports already completed and preserves
   the original timestamp and actor.

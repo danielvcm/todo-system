@@ -184,7 +184,7 @@ class TestRecurrence(unittest.TestCase):
             (date(2026, 6, 8), date(2026, 6, 10)),
         )
 
-    def test_monthly_missing_days_and_ordinals_are_skipped(self):
+    def test_monthly_missing_days_and_ordinals_are_clamped(self):
         monthly_day = {
             "id": 2,
             "start_due_date": "2026-01-31",
@@ -201,20 +201,81 @@ class TestRecurrence(unittest.TestCase):
                 "freq": "monthly",
                 "interval": 1,
                 "byweekday": [1],
-                "bysetpos": [-1],
+                "bysetpos": [5],
             },
         }
 
-        self.assertEqual(expand(monthly_day, "2026-02-28"), [])
+        self.assertEqual(
+            expand(monthly_day, "2026-02-28"),
+            [{"task_id": 2, "due_date": "2026-02-28", "end_date": "2026-02-28"}],
+        )
         self.assertEqual(
             expand(monthly_day, "2026-03-31"),
             [{"task_id": 2, "due_date": "2026-03-31", "end_date": "2026-03-31"}],
         )
+        # Feb 2026 has 4 Mondays (2, 9, 16, 23); 5th Monday clamps to Feb 23.
         self.assertEqual(
             expand(monthly_ordinal, "2026-02-23"),
             [{"task_id": 3, "due_date": "2026-02-23", "end_date": "2026-02-23"}],
         )
         self.assertEqual(expand(monthly_ordinal, "2026-02-24"), [])
+
+    def test_after_completion_generalizes_to_weekly_and_monthly_rules(self):
+        weekly_window = {
+            "start_due_date": "2026-12-07",
+            "recurrence_rule": {
+                "freq": "weekly",
+                "interval": 2,
+                "byweekday": [1, 3],
+                "mode": "after_completion",
+            },
+        }
+        # Mon 7..Wed 9 (dist 0 on Tue 8) -> +2 weeks Mon 21
+        weekly_window["_completion_dates"] = ["2026-12-08T12:00:00+00:00"]
+        self.assertEqual(next_after_completion_due_date(weekly_window), "2026-12-21")
+        # Fri 11 is dist 2 from Wed 9 and dist 3 from Mon 14 -> anchor Mon 7 -> Mon 21
+        weekly_window["_completion_dates"] = ["2026-12-11T12:00:00+00:00"]
+        self.assertEqual(next_after_completion_due_date(weekly_window), "2026-12-21")
+        # Sun 13 is dist 4 from Wed 9 and dist 1 from Mon 14 -> anchor Mon 14 -> Mon 28
+        weekly_window["_completion_dates"] = ["2026-12-13T12:00:00+00:00"]
+        self.assertEqual(next_after_completion_due_date(weekly_window), "2026-12-28")
+
+        weekly_single = {
+            "start_due_date": "2026-12-01",
+            "recurrence_rule": {
+                "freq": "weekly",
+                "interval": 2,
+                "byweekday": [2],
+                "mode": "after_completion",
+            },
+            "_completion_dates": ["2026-12-03T12:00:00+00:00"],
+        }
+        self.assertEqual(next_after_completion_due_date(weekly_single), "2026-12-15")
+
+        monthly_day = {
+            "start_due_date": "2026-01-31",
+            "recurrence_rule": {
+                "freq": "monthly",
+                "interval": 1,
+                "bymonthday": 31,
+                "mode": "after_completion",
+            },
+            "_completion_dates": ["2026-01-31T12:00:00+00:00"],
+        }
+        self.assertEqual(next_after_completion_due_date(monthly_day), "2026-02-28")
+
+        monthly_ordinal = {
+            "start_due_date": "2026-01-26",
+            "recurrence_rule": {
+                "freq": "monthly",
+                "interval": 1,
+                "byweekday": [1],
+                "bysetpos": 5,
+                "mode": "after_completion",
+            },
+            "_completion_dates": ["2026-01-26T12:00:00+00:00"],
+        }
+        self.assertEqual(next_after_completion_due_date(monthly_ordinal), "2026-02-23")
 
     def test_weekend_after_completion_anchors_nearest_weekend_with_forward_ties(self):
         task = {

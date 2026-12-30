@@ -592,6 +592,37 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                 {"task_id": task_id, "due_date": "2026-06-27"},
             )
 
+    def test_all_service_surfaces_pass_resolved_db_path_explicitly(self):
+        expected_path = str(Path(self.db_path).resolve())
+        with (
+            patch.object(self.module, "list_users", wraps=self.module.list_users) as p_users,
+            patch.object(self.module, "list_due", wraps=self.module.list_due) as p_due,
+            patch.object(self.module, "create_task", wraps=self.module.create_task) as p_create,
+            patch.object(self.module, "update_task", wraps=self.module.update_task) as p_update,
+            patch.object(self.module, "complete_occurrence", wraps=self.module.complete_occurrence) as p_complete,
+            patch.object(self.module, "get_task_history", wraps=self.module.get_task_history) as p_history,
+            patch.object(self.module, "delete_task", wraps=self.module.delete_task) as p_delete,
+        ):
+            self.call_as_member("list_users")
+            created = self.call_as_member(
+                "create_task",
+                {"task": {"title": "Path check", "due_date": "2026-06-27"}},
+            )
+            task_id = created["created_id"]
+            self.call_as_member("list_due", {"date": "2026-06-27"})
+            self.call_as_member("update_task", {"task_id": task_id, "fields": {"description": "d"}})
+            self.call_as_member("complete_occurrence", {"task_id": task_id, "due_date": "2026-06-27"})
+            self.call_as_member("get_task_history", {"task_id": task_id})
+            self.module.todo_list_household_members(context=self.caller_context)
+            self.module.todo_get_due_tasks("2026-06-27", context=self.caller_context)
+            self.module.todo_get_task_history(task_id, context=self.caller_context)
+            self.call_as_member("delete_task", {"task_id": task_id})
+
+        for mocked in (p_users, p_due, p_create, p_update, p_complete, p_history, p_delete):
+            self.assertGreater(mocked.call_count, 0)
+            for call in mocked.call_args_list:
+                self.assertEqual(call.kwargs.get("db_path"), expected_path)
+
 
 if __name__ == "__main__":
     unittest.main()

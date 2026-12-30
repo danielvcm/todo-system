@@ -108,13 +108,6 @@ def parse_recurrence(recurrence_json: str | dict | None) -> dict | None:
                 if 0 in set_positions:
                     raise ValueError("bysetpos cannot be zero")
 
-    if mode == "after_completion" and not (
-        frequency == "daily"
-        or frequency == "weekly" and set(parsed.get("byweekday", [])) == {6, 7}
-    ):
-        raise ValueError(
-            "after_completion supports daily and Saturday/Sunday weekly recurrences"
-        )
     return parsed
 
 
@@ -137,27 +130,27 @@ def _month_matches(year: int, month: int, rule: dict) -> list[date]:
         requested = rule["bymonthday"]
         requested_days = requested if isinstance(requested, list) else [requested]
         days = {
-            day if day > 0 else last_day + day + 1
+            min(max(day if day > 0 else last_day + day + 1, 1), last_day)
             for day in requested_days
         }
-        return [
-            date(year, month, day)
-            for day in sorted(days)
-            if 1 <= day <= last_day
-        ]
+        return [date(year, month, day) for day in sorted(days)]
 
     matching_weekdays = [
         date(year, month, day)
         for day in range(1, last_day + 1)
         if date(year, month, day).isoweekday() in rule["byweekday"]
     ]
+    if not matching_weekdays:
+        return []
     positions = rule["bysetpos"]
     requested_positions = positions if isinstance(positions, list) else [positions]
     selected = set()
     for position in requested_positions:
-        index = position - 1 if position > 0 else position
-        if -len(matching_weekdays) <= index < len(matching_weekdays):
-            selected.add(matching_weekdays[index])
+        if position > 0:
+            index = min(position - 1, len(matching_weekdays) - 1)
+        else:
+            index = max(len(matching_weekdays) + position, 0)
+        selected.add(matching_weekdays[index])
     return sorted(selected)
 
 
@@ -271,19 +264,56 @@ def next_window_after(task: dict, action_date: date | str) -> tuple[date, date] 
     return None
 
 
-def _nearest_weekend_saturday(action: date) -> date:
-    preceding = action - timedelta(days=(action.weekday() - 5) % 7)
-    following = preceding + timedelta(days=7)
+def _window_distance(action: date, window: tuple[date, date]) -> int:
+    start, end = window
+    if action < start:
+        return (start - action).days
+    if action > end:
+        return (action - end).days
+    return 0
 
-    def distance(saturday: date) -> int:
-        sunday = saturday + timedelta(days=1)
-        if action < saturday:
-            return (saturday - action).days
-        if action > sunday:
-            return (action - sunday).days
-        return 0
 
-    return following if distance(following) <= distance(preceding) else preceding
+def _pick_nearest_window(
+    action: date,
+    candidates: list[tuple[Any, tuple[date, date]]],
+) -> tuple[Any, tuple[date, date]]:
+    # Ties select the later window (largest start date).
+    return min(
+        candidates,
+        key=lambda item: (_window_distance(action, item[1]), -item[1][0].toordinal()),
+    )
+
+
+def _next_after_completion_period_start(action: date, rule: dict) -> date:
+    if rule["freq"] == "weekly":
+        week_start = action - timedelta(days=action.weekday())
+        weekdays = sorted(rule["byweekday"])
+        candidates = []
+        for offset in (-1, 0, 1):
+            candidate_week = week_start + timedelta(weeks=offset)
+            dates = [
+                candidate_week + timedelta(days=weekday - 1)
+                for weekday in weekdays
+            ]
+            candidates.append((candidate_week, (dates[0], dates[-1])))
+        anchor_week, _ = _pick_nearest_window(action, candidates)
+        target_week = anchor_week + timedelta(weeks=rule["interval"])
+        return target_week + timedelta(days=weekdays[0] - 1)
+
+    base_month = date(action.year, action.month, 1)
+    candidates = []
+    for offset in (-1, 0, 1):
+        year, month = _month_at(base_month, offset, 1)
+        dates = _month_matches(year, month, rule)
+        if dates:
+            candidates.append(((year, month), (dates[0], dates[-1])))
+    (anchor_year, anchor_month), _ = _pick_nearest_window(action, candidates)
+    target_year, target_month = _month_at(
+        date(anchor_year, anchor_month, 1),
+        1,
+        rule["interval"],
+    )
+    return _month_matches(target_year, target_month, rule)[0]
 
 
 def next_after_completion_due_date(task: dict) -> str | None:
@@ -314,8 +344,7 @@ def next_after_completion_due_date(task: dict) -> str | None:
         interval = rule.get("interval_days", rule.get("interval"))
         next_date = max(completion_dates) + timedelta(days=interval)
     else:
-        anchor = _nearest_weekend_saturday(max(completion_dates))
-        next_date = anchor + timedelta(weeks=rule["interval"])
+        next_date = _next_after_completion_period_start(max(completion_dates), rule)
 
     until = date.fromisoformat(rule["until"]) if rule.get("until") else None
     if until is not None and next_date > until:

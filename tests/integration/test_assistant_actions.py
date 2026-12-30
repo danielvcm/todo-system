@@ -1529,6 +1529,212 @@ class TestUs1CanonicalCrossInterfaceParity(unittest.TestCase):
         self.assertEqual(cleared["status"], "ok", cleared)
         self.assertNotIn("until", cleared["data"]["recurrence_rule"])
 
+        # SCH-15: final occurrence remains actionable past until, and resolving produces no successor
+        yesterday = (today - timedelta(days=1)).isoformat()
+        capped_panel = self._panel_call(
+            "create_task",
+            {
+                "task": {
+                    "title": "Cutoff end",
+                    "assignment_scope": "shared",
+                    "start_due_date": yesterday,
+                    "recurrence_rule": {
+                        "interval_days": 7,
+                        "mode": "fixed_interval",
+                        "until": yesterday,
+                    },
+                }
+            },
+        )
+        capped_assistant = module.todo_create_task(
+            title="Cutoff end",
+            assignment_scope="shared",
+            start_due_date=yesterday,
+            recurrence_interval_days=7,
+            recurrence_until=yesterday,
+            context=self.caller,
+        )
+        cid_panel = capped_panel["created_id"]
+        cid_assistant = capped_assistant["data"]["task_id"]
+        panel_due = self._panel_call("list_due", {"date": today.isoformat()})
+        assistant_due = module.todo_get_due_tasks(today.isoformat(), context=self.caller)
+        self.assertTrue(any(i["task_id"] == cid_panel and i["due_date"] == yesterday for i in panel_due["occurrences"]))
+        self.assertTrue(any(i["task_id"] == cid_assistant and i["due_date"] == yesterday for i in assistant_due["data"]["occurrences"]))
+        panel_skip = self._panel_call("skip_occurrence", {"task_id": cid_panel, "due_date": yesterday})
+        assistant_skip = module.todo_skip_occurrence(cid_assistant, yesterday, context=self.caller)
+        self.assertIsNone(panel_skip["next_due_date"])
+        self.assertIsNone(assistant_skip["data"]["next_due_date"])
+
+    def test_concurrent_completion_and_auth_and_legacy_history_matrix(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        today = datetime.now().astimezone().date().isoformat()
+        shared_db = self.db_paths["panel"]
+        self.modules["panel"].DB_PATH = Path(shared_db)
+        self.modules["assistant"].DB_PATH = Path(shared_db)
+        created = self._panel_call(
+            "create_task",
+            {"task": {"title": "Concurrent parity", "assignment_scope": "shared", "due_date": today}},
+        )
+        tid = created["created_id"]
+
+        # CMP-03: concurrent completion via panel and assistant against shared DB
+        barrier = Barrier(2)
+
+        def complete_panel():
+            barrier.wait()
+            return self.modules["panel"].handle_request(
+                "complete_occurrence",
+                {"task_id": tid, "due_date": today},
+                context=SimpleNamespace(user_id="ha-member-1"),
+            )
+
+        def complete_assistant():
+            barrier.wait()
+            return self.modules["assistant"].todo_complete_task(
+                tid,
+                today,
+                context=SimpleNamespace(user_id="ha-member-2"),
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_panel = pool.submit(complete_panel)
+            f_asst = pool.submit(complete_assistant)
+            r_panel = f_panel.result()
+            r_asst = f_asst.result()
+
+        self.assertEqual(r_asst["status"], "ok")
+        self.assertEqual(
+            int(r_panel["already_completed"]) + int(r_asst["data"]["already_completed"]),
+            1,
+        )
+        self.assertEqual(
+            r_panel["completed"]["completed_at"],
+            r_asst["data"]["completed_at"],
+        )
+
+        # CMP-04: missing/non-member caller rejection on completion
+        for bad_ctx in (None, SimpleNamespace(user_id="outsider")):
+            with self.assertRaisesRegex(RuntimeError, "authenticated household member"):
+                self.modules["panel"].handle_request(
+                    "complete_occurrence",
+                    {"task_id": tid, "due_date": today},
+                    context=bad_ctx,
+                )
+            bad_res = self.modules["assistant"].todo_complete_task(tid, today, context=bad_ctx)
+            self.assertEqual(bad_res["status"], "error")
+            self.assertIn("authenticated household member", bad_res["error"])
+
+        # HIST-02: legacy actor-less history record projects None/unknown
+        legacy = self._panel_call(
+            "create_task",
+            {"task": {"title": "Legacy actorless"}},
+        )
+        with sqlite3.connect(shared_db) as conn:
+            conn.execute(
+                "INSERT INTO occurrences(task_id, due_date, completed_at) VALUES (?, ?, ?)",
+                (legacy["created_id"], today, f"{today}T10:00:00+00:00"),
+            )
+        p_hist = self._panel_call("get_task_history", {"task_id": legacy["created_id"]})
+        a_hist = self.modules["assistant"].todo_get_task_history(legacy["created_id"], context=self.caller)
+        self.assertIsNone(p_hist["occurrences"][0]["completed_by_username"])
+        self.assertIsNone(a_hist["data"]["occurrences"][0]["completed_by_username"])
+
+    def test_skip_matrix_valid_and_invalid_across_surfaces(self):
+        today = datetime.now().astimezone().date()
+        self.modules["assistant"].DB_PATH = Path(self.db_paths["assistant"])
+
+        # SKIP-05: after-completion daily skip uses action date
+        start_ac = (today - timedelta(days=5)).isoformat()
+        for surface in ("panel", "assistant"):
+            shared_tasks.create_task(
+                {
+                    "title": "AC daily skip",
+                    "assignment_scope": "shared",
+                    "start_due_date": start_ac,
+                    "recurrence_rule": {"interval_days": 3, "mode": "after_completion"},
+                },
+                db_path=self.db_paths[surface],
+            )
+        p_ac_id = next(
+            i["task_id"] for i in self._panel_call("list_due", {"date": today.isoformat()})["occurrences"]
+            if i["task"]["title"] == "AC daily skip"
+        )
+        a_ac_id = next(
+            i["task_id"] for i in self.modules["assistant"].todo_get_due_tasks(today.isoformat(), context=self.caller)["data"]["occurrences"]
+            if i["title"] == "AC daily skip"
+        )
+        p_ac = self._panel_call("skip_occurrence", {"task_id": p_ac_id, "due_date": start_ac})
+        a_ac = self.modules["assistant"].todo_skip_occurrence(a_ac_id, start_ac, context=self.caller)
+        expected_ac = (today + timedelta(days=3)).isoformat()
+        self.assertEqual(p_ac["next_due_date"], expected_ac)
+        self.assertEqual(a_ac["data"]["next_due_date"], expected_ac)
+
+        # SKIP-01 / SKIP-02: windowed weekly skip (overdue & active)
+        saturday = today - timedelta(days=(today.weekday() - 5) % 7)
+        for label, start_date in (
+            ("Overdue weekend", (saturday - timedelta(days=14)).isoformat()),
+            ("Active weekend", saturday.isoformat()),
+        ):
+            for surface in ("panel", "assistant"):
+                shared_tasks.create_task(
+                    {
+                        "title": label,
+                        "assignment_scope": "shared",
+                        "start_due_date": start_date,
+                        "recurrence_rule": {"freq": "weekly", "interval": 1, "byweekday": [6, 7]},
+                    },
+                    db_path=self.db_paths[surface],
+                )
+            p_occ = next(
+                i for i in self._panel_call("list_due", {"date": today.isoformat()})["occurrences"]
+                if i["task"]["title"] == label
+            )
+            a_occ = next(
+                i for i in self.modules["assistant"].todo_get_due_tasks(today.isoformat(), context=self.caller)["data"]["occurrences"]
+                if i["title"] == label
+            )
+            p_sk = self._panel_call("skip_occurrence", {"task_id": p_occ["task_id"], "due_date": p_occ["due_date"]})
+            a_sk = self.modules["assistant"].todo_skip_occurrence(a_occ["task_id"], a_occ["due_date"], context=self.caller)
+            self.assertEqual(p_sk["next_due_date"], a_sk["data"]["next_due_date"])
+            self.assertGreater(p_sk["next_due_date"], today.isoformat())
+
+        # SKIP-09: non-recurring task rejected on both surfaces
+        p_plain = self._panel_call("create_task", {"task": {"title": "Plain", "due_date": today.isoformat()}})["created_id"]
+        a_plain = self.modules["assistant"].todo_create_task(title="Plain", due_date=today.isoformat(), context=self.caller)["data"]["task_id"]
+        with self.assertRaisesRegex(RuntimeError, "only recurring"):
+            self._panel_call("skip_occurrence", {"task_id": p_plain, "due_date": today.isoformat()})
+        self.assertEqual(
+            self.modules["assistant"].todo_skip_occurrence(a_plain, today.isoformat(), context=self.caller)["status"],
+            "error",
+        )
+
+        # SKIP-10: future, completed, already-skipped, unknown rejected without mutation
+        future = (today + timedelta(days=5)).isoformat()
+        p_fut = self._panel_call("create_task", {"task": {"title": "Fut", "start_due_date": future, "recurrence_rule": {"interval_days": 2}}})["created_id"]
+        a_fut = self.modules["assistant"].todo_create_task(title="Fut", start_due_date=future, recurrence_interval_days=2, context=self.caller)["data"]["task_id"]
+        with self.assertRaisesRegex(RuntimeError, "not due"):
+            self._panel_call("skip_occurrence", {"task_id": p_fut, "due_date": future})
+        self.assertEqual(self.modules["assistant"].todo_skip_occurrence(a_fut, future, context=self.caller)["status"], "error")
+
+        with self.assertRaisesRegex(RuntimeError, "not due|already been"):
+            self._panel_call("skip_occurrence", {"task_id": p_ac_id, "due_date": start_ac})
+        self.assertEqual(self.modules["assistant"].todo_skip_occurrence(a_ac_id, start_ac, context=self.caller)["status"], "error")
+
+        with self.assertRaisesRegex(RuntimeError, "does not exist"):
+            self._panel_call("skip_occurrence", {"task_id": 99999, "due_date": today.isoformat()})
+        self.assertEqual(self.modules["assistant"].todo_skip_occurrence(99999, today.isoformat(), context=self.caller)["status"], "error")
+
+        # SKIP-11: missing / non-member caller rejected on both surfaces
+        for bad_ctx in (None, SimpleNamespace(user_id="outsider")):
+            with self.assertRaisesRegex(RuntimeError, "authenticated household member"):
+                self.modules["panel"].handle_request("skip_occurrence", {"task_id": p_ac_id, "due_date": start_ac}, context=bad_ctx)
+            self.assertEqual(
+                self.modules["assistant"].todo_skip_occurrence(a_ac_id, start_ac, context=bad_ctx)["status"],
+                "error",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

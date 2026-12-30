@@ -325,52 +325,100 @@ class TestCompleteOccurrence(unittest.TestCase):
         self.assertEqual(next_due["occurrences"][0]["due_date"], expected)
 
     def test_weekend_skip_uses_nearest_weekend_and_forward_ties(self):
-        today = datetime.now().astimezone().date()
-        saturday = today - timedelta(days=(today.weekday() - 5) % 7)
+        for action_date, expected_next in (
+            ("2026-12-10", "2026-12-26"),  # Thursday -> following weekend + 2 weeks
+            ("2026-12-07", "2026-12-19"),  # Monday -> preceding weekend + 2 weeks
+            ("2026-12-09", "2026-12-26"),  # Wednesday tie -> following weekend + 2 weeks
+        ):
+            with self.subTest(action_date=action_date):
+                task = create_task(
+                    {
+                        "title": f"Completion-relative weekend {action_date}",
+                        "start_due_date": "2026-12-05",
+                        "recurrence_rule": {
+                            "freq": "weekly",
+                            "interval": 2,
+                            "byweekday": [6, 7],
+                            "mode": "after_completion",
+                        },
+                    },
+                    db_path=self.db_path,
+                )
+                due = list_due(action_date, db_path=self.db_path)
+                due_date = next(
+                    item["due_date"]
+                    for item in due["occurrences"]
+                    if item["task_id"] == task["created_id"]
+                )
+                skipped = skip_occurrence(
+                    task["created_id"],
+                    due_date,
+                    db_path=self.db_path,
+                    caller_ha_user_id="ha-member",
+                    action_date=action_date,
+                )
+                self.assertEqual(skipped["next_due_date"], expected_next)
+
+    def test_list_due_handles_persisted_unresolved_after_completion_occurrence(self):
         task = create_task(
             {
-                "title": "Completion-relative weekend",
-                "start_due_date": (saturday - timedelta(days=14)).isoformat(),
+                "title": "Pending after completion",
+                "start_due_date": "2026-12-01",
                 "recurrence_rule": {
-                    "freq": "weekly",
-                    "interval": 2,
-                    "byweekday": [6, 7],
+                    "interval_days": 3,
                     "mode": "after_completion",
                 },
             },
             db_path=self.db_path,
         )
-        due = list_due(today.isoformat(), db_path=self.db_path)
-        due_date = due["occurrences"][0]["due_date"]
-        skipped = skip_occurrence(
-            task["created_id"],
-            due_date,
-            db_path=self.db_path,
-            caller_ha_user_id="ha-member",
-            action_date=today.isoformat(),
-        )
-
-        preceding_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
-        following_saturday = preceding_saturday + timedelta(days=7)
-
-        def weekend_distance(candidate):
-            sunday = candidate + timedelta(days=1)
-            if today < candidate:
-                return (candidate - today).days
-            if today > sunday:
-                return (today - sunday).days
-            return 0
-
-        nearest = (
-            following_saturday
-            if weekend_distance(following_saturday)
-            <= weekend_distance(preceding_saturday)
-            else preceding_saturday
-        )
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO occurrences(task_id, due_date) VALUES (?, ?)",
+                (task["created_id"], "2026-12-01"),
+            )
+        due = list_due("2026-12-05", db_path=self.db_path)
         self.assertEqual(
-            skipped["next_due_date"],
-            (nearest + timedelta(days=14)).isoformat(),
+            [item["due_date"] for item in due["occurrences"] if item["task_id"] == task["created_id"]],
+            ["2026-12-01"],
         )
+
+    def test_interval_completion_on_second_date_preserves_original_record(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                [("ha-first", "Alex"), ("ha-second", "Sam")],
+            )
+        task = create_task(
+            {
+                "title": "Interval task",
+                "start_due_date": "2026-12-01",
+                "end_due_date": "2026-12-05",
+            },
+            db_path=self.db_path,
+        )
+        first = complete_occurrence(
+            task["created_id"],
+            "2026-12-02",
+            db_path=self.db_path,
+            caller_ha_user_id="ha-first",
+        )
+        second = complete_occurrence(
+            task["created_id"],
+            "2026-12-03",
+            db_path=self.db_path,
+            caller_ha_user_id="ha-second",
+        )
+        self.assertFalse(first["already_completed"])
+        self.assertTrue(second["already_completed"])
+        self.assertEqual(second["completed"]["occurrence_id"], first["completed"]["occurrence_id"])
+        self.assertEqual(second["completed"]["completed_at"], first["completed"]["completed_at"])
+        self.assertEqual(second["completed"]["completed_by_username"], "Alex")
+        with sqlite3.connect(self.db_path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM occurrences WHERE task_id = ?",
+                (task["created_id"],),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
 
     def test_fixed_completion_does_not_replay_schedule_backlog(self):
         today = datetime.now().astimezone().date()
@@ -505,6 +553,41 @@ class TestCompleteOccurrence(unittest.TestCase):
                 caller_ha_user_id="ha-member",
                 action_date=today.isoformat(),
             )
+
+        skipped_task = create_task(
+            {
+                "title": "Already skipped recurrence",
+                "start_due_date": today.isoformat(),
+                "recurrence_rule": {"interval_days": 7},
+            },
+            db_path=self.db_path,
+        )
+        skip_occurrence(
+            skipped_task["created_id"],
+            today.isoformat(),
+            db_path=self.db_path,
+            caller_ha_user_id="ha-member",
+            action_date=today.isoformat(),
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            before = conn.execute(
+                "SELECT data FROM occurrences WHERE task_id = ?",
+                (skipped_task["created_id"],),
+            ).fetchone()[0]
+        with self.assertRaisesRegex(ValueError, "not due|already been"):
+            skip_occurrence(
+                skipped_task["created_id"],
+                today.isoformat(),
+                db_path=self.db_path,
+                caller_ha_user_id="ha-member",
+                action_date=today.isoformat(),
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            after = conn.execute(
+                "SELECT data FROM occurrences WHERE task_id = ?",
+                (skipped_task["created_id"],),
+            ).fetchone()[0]
+        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":

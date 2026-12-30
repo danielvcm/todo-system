@@ -383,11 +383,13 @@ def complete_occurrence(
     with DatabaseConnection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.cursor()
-        if conn.execute(
-            "SELECT 1 FROM tasks WHERE id = ?",
+        task_row = conn.execute(
+            "SELECT start_due_date, end_due_date FROM tasks WHERE id = ?",
             (task_id,),
-        ).fetchone() is None:
+        ).fetchone()
+        if task_row is None:
             raise ValueError("task does not exist")
+        interval_start, interval_end = task_row
         # check if occurrence exists
         cur.execute(
             "SELECT id, completed_at, data FROM occurrences "
@@ -395,6 +397,21 @@ def complete_occurrence(
             (task_id, due_date),
         )
         row = cur.fetchone()
+        if (
+            (row is None or row[1] is None)
+            and interval_start
+            and interval_end
+            and interval_start <= due_date <= interval_end
+        ):
+            interval_completed = cur.execute(
+                "SELECT id, completed_at, data FROM occurrences "
+                "WHERE task_id = ? AND completed_at IS NOT NULL "
+                "AND due_date BETWEEN ? AND ? "
+                "ORDER BY completed_at ASC, id ASC LIMIT 1",
+                (task_id, interval_start, interval_end),
+            ).fetchone()
+            if interval_completed is not None:
+                row = interval_completed
 
         if row:
             occ_id, previous_completion, occurrence_data = row
@@ -544,7 +561,7 @@ def skip_occurrence(
                 **task,
                 "_completion_dates": [
                     *task.get("_completion_dates", []),
-                    skipped_at,
+                    action,
                 ],
             }
         )
@@ -572,27 +589,27 @@ def _visible_to_caller(task: dict, caller_ha_user_id: str | None) -> bool:
 
 
 def list_due(
-    date: str,
+    target_date: str,
     db_path: Optional[str] = None,
     caller_ha_user_id: Optional[str] = None,
 ) -> dict:
-    """Return deduped list of occurrences and tasks applicable for `date`.
+    """Return deduped list of occurrences and tasks applicable for `target_date`.
 
-    Result format: {"date": date, "occurrences": [ ... ]}
+    Result format: {"date": target_date, "occurrences": [ ... ]}
     Each occurrence: {"occurrence_id": int|None, "task_id": int, "due_date": date, "completed_at": str|None, "task": {...}}
     """
-    if not isinstance(date, str):
+    if not isinstance(target_date, str):
         raise ValueError("date must be a valid ISO date")
-    _validate_dates({"due_date": date})
+    _validate_dates({"due_date": target_date})
     occurrences_out = []
     seen = set()
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
-        # persisted occurrences for date
+        # persisted occurrences for target_date
         cur.execute(
             "SELECT id, task_id, due_date, completed_at, data "
             "FROM occurrences WHERE due_date = ?",
-            (date,),
+            (target_date,),
         )
         for row in cur.fetchall():
             occ_id, task_id, due_date, completed_at, data = row
@@ -681,37 +698,37 @@ def list_due(
             }
 
             # explicit single due_date
-            if task.get("due_date") == date:
-                key = (task["id"], date)
+            if task.get("due_date") == target_date:
+                key = (task["id"], target_date)
                 if key not in seen:
                     seen.add(key)
                     occurrences_out.append({
                         "occurrence_id": None,
                         "task_id": task["id"],
-                        "due_date": date,
+                        "due_date": target_date,
                         "completed_at": None,
                         "task": task_for_response,
                     })
                 continue
 
-            # interval support: start_due_date <= date <= end_due_date
+            # interval support: start_due_date <= target_date <= end_due_date
             if task.get("start_due_date") and task.get("end_due_date"):
                 try:
                     start = datetime.fromisoformat(task["start_due_date"]).date()
                     end = datetime.fromisoformat(task["end_due_date"]).date()
-                    target = datetime.fromisoformat(date).date()
+                    target = datetime.fromisoformat(target_date).date()
                     completed_in_window = any(
                         start <= datetime.fromisoformat(completed_date).date() <= end
                         for completed_date in task["_completed_due_dates"]
                     )
                     if start <= target <= end and not completed_in_window:
-                        key = (task["id"], date)
+                        key = (task["id"], target_date)
                         if key not in seen:
                             seen.add(key)
                             occurrences_out.append({
                                 "occurrence_id": None,
                                 "task_id": task["id"],
-                                "due_date": date,
+                                "due_date": target_date,
                                 "completed_at": None,
                                 "task": task_for_response,
                             })
@@ -758,7 +775,7 @@ def list_due(
                                 unresolved, key=lambda item: item[0]
                             )[0]
                             pending_start = date.fromisoformat(pending_date)
-                            if pending_start <= datetime.fromisoformat(date).date():
+                            if pending_start <= date.fromisoformat(target_date):
                                 candidate_window = (
                                     pending_start,
                                     pending_start,
@@ -775,7 +792,7 @@ def list_due(
                                     next_date,
                                 )
                     else:
-                        for window_start, window_end in iter_windows(task, date):
+                        for window_start, window_end in iter_windows(task, target_date):
                             window_start_text = window_start.isoformat()
                             if (
                                 window_start_text not in resolved_dates
@@ -788,7 +805,7 @@ def list_due(
                                 break
                     if candidate_window is not None:
                         window_start, window_end = candidate_window
-                        if window_start <= datetime.fromisoformat(date).date():
+                        if window_start <= date.fromisoformat(target_date):
                             key = (task["id"], window_start.isoformat())
                             if key not in seen:
                                 seen.add(key)
@@ -809,8 +826,8 @@ def list_due(
                 except (TypeError, ValueError) as exc:
                     raise ValueError("task has an invalid recurrence rule") from exc
     log.debug(
-        f"list_due for date={date} returned {len(occurrences_out)} occurrences")
-    return {"date": date, "occurrences": occurrences_out}
+        f"list_due for date={target_date} returned {len(occurrences_out)} occurrences")
+    return {"date": target_date, "occurrences": occurrences_out}
 
 
 def get_task_history(

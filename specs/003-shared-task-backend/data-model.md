@@ -77,16 +77,21 @@ Rules remain JSON stored in the existing recurrence column.
   expire an unresolved final occurrence. That occurrence remains overdue and
   actionable after the cutoff, but resolving it produces no occurrence beyond
   `until`.
-- Missing calendar days and weekday ordinals are skipped rather than clamped.
-- Existing `interval_days` records remain fixed-interval compatible.
-- `after_completion` applies to supported interval recurrences, including
-  daily intervals and weekly Saturday/Sunday windows. It uses the Home
-  Assistant-local date of completion or skip as its anchor. Daily intervals
-  advance from that date by the configured number of days. A Saturday/Sunday
-  window recurrence maps the action date to the weekend with the smallest
-  distance to its Saturday-Sunday span, anchors on its Saturday, and advances
-  by the configured number of weeks; equal-distance ties choose the following
-  weekend.
+- Missing monthly calendar days and weekday ordinals are clamped for both
+  `fixed_interval` and `after_completion`: out-of-range `bymonthday` clamps
+  to the last/first day of the month (e.g., Jan 31 -> Feb 28/29 -> Mar 31),
+  and out-of-range `bysetpos` clamps to the last/first matching weekday in
+  that month.
+- Existing `interval_days` records remain compatible.
+- `after_completion` applies to all supported recurrence patterns:
+  `daily`/`interval_days`, `weekly` (any `byweekday`), and `monthly`
+  (`bymonthday` or `byweekday`+`bysetpos`). It uses the Home Assistant-local
+  date of completion or skip as its anchor. Daily intervals advance from that
+  date by the configured number of days. Weekly and monthly rules map the
+  action date to the period window `[earliest, latest]` with the smallest
+  day-distance to its span, anchor on that period, and advance by the
+  configured number of weeks or months; equal-distance ties choose the
+  following window.
 - Weekend-window after-completion rules include an every-two-weekends
   schedule. If the prior window was the 5th/6th, an action on Thursday the
   10th anchors to the following weekend and produces the 26th; an action on
