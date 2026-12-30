@@ -16,7 +16,7 @@
 
 **Purpose**: Prepare isolated service-level test infrastructure that all user stories rely on.
 
-- [ ] T002 Add or adapt a canonical-entrypoint test fixture with injected Home Assistant caller context, mocked notification delivery, and an explicitly configured temporary SQLite path in `tests/unit/test_pyscript_entrypoint.py`.
+- [X] T002 Add or adapt a canonical-entrypoint test fixture with injected Home Assistant caller context, mocked notification delivery, and an explicitly configured temporary SQLite path in `tests/unit/test_pyscript_entrypoint.py`.
 
 **Checkpoint**: Service-level tests can exercise the canonical adapter without contacting Home Assistant or opening the configured production database.
 
