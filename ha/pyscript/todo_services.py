@@ -1,8 +1,14 @@
 """Pyscript entry point for the recovered todo-system backend."""
+import asyncio
+import inspect
 import json
 import logging
+import os
 import re
+import sqlite3
 import sys
+import time
+from collections import deque
 from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
@@ -37,6 +43,224 @@ from todo_system.users_utils import (
 
 
 log = logging.getLogger(__name__)
+
+
+# --- Operational visibility (FR-021) ---------------------------------------
+# Metrics are bounded, process-local, reset on Pyscript restart, and are not
+# audit data. Labels are fixed; no request data ever enters them.
+METRICS_WINDOW_SECONDS = 300
+ALERT_DEDUP_SECONDS = 300
+_MAX_SAMPLES_PER_LABEL = 5000
+# Deployment-specific Home Assistant notification service ("domain.service"),
+# e.g. "notify.mobile_app_phone". When empty, alerts are logged but undeliverable.
+ALERT_NOTIFY_SERVICE = os.environ.get("TODO_ALERT_NOTIFY_SERVICE", "")
+
+_PANEL_ACTIONS = (
+    "list_due",
+    "create_task",
+    "update_task",
+    "complete_occurrence",
+    "delete_task",
+    "get_task_history",
+    "list_users",
+    "search_tasks",
+    "list_tasks",
+    "skip_occurrence",
+    "get_operational_status",
+)
+_ASSISTANT_SERVICES = (
+    "todo_list_household_members",
+    "todo_search_tasks",
+    "todo_create_task",
+    "todo_get_due_tasks",
+    "todo_complete_task",
+    "todo_delete_task",
+    "todo_get_task_history",
+    "todo_update_task",
+    "todo_skip_occurrence",
+)
+_METRIC_LABELS = (
+    tuple(f"panel:{name}" for name in _PANEL_ACTIONS)
+    + ("panel:invalid_action",)
+    + tuple(f"assistant:{name}" for name in _ASSISTANT_SERVICES)
+)
+_EXPECTED_ERRORS = (ValueError, TypeError, PermissionError)
+_ALERT_CATEGORIES = (
+    "backend_initialization",
+    "database_unavailable",
+    "unexpected_operation_failure",
+)
+
+_metrics: dict = {label: deque(maxlen=_MAX_SAMPLES_PER_LABEL) for label in _METRIC_LABELS}
+_last_alert_at: dict = {}
+
+
+class _DatabaseUnavailable(Exception):
+    """Fixed-message failure that never carries the database path."""
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _record_operation(label: str, outcome: str, elapsed_ms: float) -> None:
+    samples = _metrics.get(label)
+    if samples is None:
+        return
+    now = _now()
+    samples.append((now, elapsed_ms, outcome != "ok"))
+    while samples and now - samples[0][0] > METRICS_WINDOW_SECONDS:
+        samples.popleft()
+    log.info(
+        "todo_operation operation=%s outcome=%s elapsed_ms=%.2f",
+        label,
+        outcome,
+        elapsed_ms,
+        extra={"operation": label, "outcome": outcome, "elapsed_ms": round(elapsed_ms, 2)},
+    )
+
+
+def _metrics_snapshot() -> dict:
+    now = _now()
+    snapshot = {}
+    for label, samples in _metrics.items():
+        recent = [s for s in samples if now - s[0] <= METRICS_WINDOW_SECONDS]
+        count = len(recent)
+        errors = sum(1 for s in recent if s[2])
+        latencies = [s[1] for s in recent]
+        snapshot[label] = {
+            "request_count": count,
+            "error_count": errors,
+            "error_rate": (errors / count) if count else 0,
+            "mean_latency_ms": (sum(latencies) / count) if count else 0,
+            "max_latency_ms": max(latencies) if latencies else 0,
+            "throughput_per_minute": count / (METRICS_WINDOW_SECONDS / 60),
+        }
+    return snapshot
+
+
+def _failure_category(exc: BaseException) -> str | None:
+    """Return the alert category for a critical failure, None when expected."""
+    if isinstance(exc, _EXPECTED_ERRORS):
+        return None
+    if isinstance(exc, (sqlite3.Error, _DatabaseUnavailable)):
+        return "database_unavailable"
+    return "unexpected_operation_failure"
+
+
+def _deliver_notification(service_name: str, title: str, message: str) -> None:
+    domain, _, name = service_name.partition(".")
+    if not domain or not name:
+        raise ValueError("notification service must be domain.service")
+    result = hass.services.async_call(
+        domain, name, {"title": title, "message": message}, blocking=True
+    )
+    if inspect.isawaitable(result):
+        # Pyscript awaits native coroutines implicitly; this covers plain Python.
+        asyncio.run(result)
+
+
+def _alert_critical(category: str, operation: str) -> None:
+    """Send an identity-free alert, at most once per category per five minutes."""
+    now = _now()
+    last = _last_alert_at.get(category)
+    if last is not None and now - last < ALERT_DEDUP_SECONDS:
+        log.info("todo_alert_suppressed category=%s", category, extra={"category": category})
+        return
+    _last_alert_at[category] = now
+    if not ALERT_NOTIFY_SERVICE:
+        log.error(
+            "todo_alert_not_delivered category=%s reason=no_notification_service_configured",
+            category,
+            extra={"category": category},
+        )
+        return
+    try:
+        _deliver_notification(
+            ALERT_NOTIFY_SERVICE,
+            "Todo backend critical failure",
+            f"category={category} operation={operation}",
+        )
+    except Exception as notify_exc:
+        log.error(
+            "todo_alert_delivery_failed category=%s error_type=%s",
+            category,
+            type(notify_exc).__name__,
+            extra={"category": category},
+        )
+
+
+def _critical_failure(exc: BaseException, operation: str) -> None:
+    category = _failure_category(exc)
+    if category is None:
+        return
+    log.error(
+        "todo_critical_failure category=%s operation=%s error_type=%s",
+        category,
+        operation,
+        type(exc).__name__,
+        extra={"category": category, "operation": operation},
+    )
+    _alert_critical(category, operation)
+
+
+def _verify_member_readonly(context, db_path: str) -> str:
+    """Verify current membership without ever creating or modifying the database."""
+    ha_user_id = getattr(context, "user_id", None)
+    if not ha_user_id:
+        raise ValueError("authenticated household member required")
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise _DatabaseUnavailable("membership could not be verified") from exc
+    try:
+        row = conn.execute(
+            "SELECT ha_user_id FROM users WHERE ha_user_id = ?", (ha_user_id,)
+        ).fetchone()
+    except sqlite3.Error as exc:
+        raise _DatabaseUnavailable("membership could not be verified") from exc
+    finally:
+        conn.close()
+    if not row:
+        raise ValueError("authenticated household member required")
+    return row[0]
+
+
+def _probe_readiness(db_path: str) -> None:
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchall()
+    finally:
+        conn.close()
+
+
+def _operational_status(context, path: str) -> dict:
+    _verify_member_readonly(context, path)
+    try:
+        _probe_readiness(path)
+        status = "ready"
+    except Exception as exc:
+        log.error(
+            "todo_readiness_failed error_type=%s",
+            type(exc).__name__,
+            extra={"operation": "panel:get_operational_status"},
+        )
+        status = "not_ready"
+    return {"status": status, "metrics": _metrics_snapshot()}
+
+
+def _run_assistant(label_name: str, impl, **kwargs) -> dict:
+    label = f"assistant:{label_name}"
+    started = time.perf_counter()
+    outcome = "failed"
+    try:
+        result = impl(**kwargs)
+        outcome = "ok" if result.get("status") == "ok" else result.get("_outcome", "rejected")
+        result.pop("_outcome", None)
+        return result
+    finally:
+        _record_operation(label, outcome, (time.perf_counter() - started) * 1000)
+
 _ASSISTANT_INTERNAL_KEYS = {
     "ha_user_id",
     "_assignee_ha_user_id",
@@ -86,10 +310,10 @@ def _assistant_context(context):
 
 
 def _assistant_error(exc: Exception, operation: str) -> dict:
-    if isinstance(exc, (TypeError, ValueError)):
-        return {"status": "error", "error": str(exc)}
-    log.exception("Assistant operation failed", extra={"operation": operation})
-    return {"status": "error", "error": f"{operation} failed: {exc}"}
+    if isinstance(exc, _EXPECTED_ERRORS):
+        return {"status": "error", "error": str(exc), "_outcome": "rejected"}
+    _critical_failure(exc, operation)
+    return {"status": "error", "error": f"{operation} failed: {exc}", "_outcome": "failed"}
 
 
 def _assistant_task_id(value) -> int:
@@ -202,8 +426,7 @@ def _assistant_occurrence_response(occurrence: dict, usernames: dict[str, str]) 
     }
 
 
-@service(supports_response="only")
-def todo_list_household_members(context=None) -> dict:
+def _todo_list_household_members(context=None) -> dict:
     try:
         path, _caller = _assistant_context(context)
         members = [
@@ -214,6 +437,11 @@ def todo_list_household_members(context=None) -> dict:
         return {"status": "ok", "data": {"members": members}}
     except Exception as exc:
         return _assistant_error(exc, "member retrieval")
+
+
+@service(supports_response="only")
+def todo_list_household_members(context=None) -> dict:
+    return _run_assistant("todo_list_household_members", _todo_list_household_members, context=context)
 
 
 def _project_search_results(results: dict, path: str) -> dict:
@@ -248,8 +476,7 @@ def _project_search_results(results: dict, path: str) -> dict:
     }
 
 
-@service(supports_response="only")
-def todo_search_tasks(
+def _todo_search_tasks(
     query: str | None = None,
     assignee_username: str | None = None,
     schedule_status: str = "any",
@@ -297,7 +524,19 @@ def todo_search_tasks(
 
 
 @service(supports_response="only")
-def todo_create_task(
+def todo_search_tasks(
+    query: str | None = None,
+    assignee_username: str | None = None,
+    schedule_status: str = "any",
+    reference_date: str | None = None,
+    include_completed: bool = False,
+    limit: int = 10,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_search_tasks", _todo_search_tasks, query=query, assignee_username=assignee_username, schedule_status=schedule_status, reference_date=reference_date, include_completed=include_completed, limit=limit, context=context)
+
+
+def _todo_create_task(
     title: str,
     description: str | None = None,
     assignment_scope: str = "unassigned",
@@ -373,7 +612,23 @@ def todo_create_task(
 
 
 @service(supports_response="only")
-def todo_get_due_tasks(date: str | None = None, context=None) -> dict:
+def todo_create_task(
+    title: str,
+    description: str | None = None,
+    assignment_scope: str = "unassigned",
+    assignee_username: str | None = None,
+    due_date: str | None = None,
+    start_due_date: str | None = None,
+    end_due_date: str | None = None,
+    recurrence_interval_days: int | None = None,
+    recurrence_mode: str | None = None,
+    recurrence_until: str | None = None,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_create_task", _todo_create_task, title=title, description=description, assignment_scope=assignment_scope, assignee_username=assignee_username, due_date=due_date, start_due_date=start_due_date, end_due_date=end_due_date, recurrence_interval_days=recurrence_interval_days, recurrence_mode=recurrence_mode, recurrence_until=recurrence_until, context=context)
+
+
+def _todo_get_due_tasks(date: str | None = None, context=None) -> dict:
     try:
         path, caller = _assistant_context(context)
         query_date = date or datetime.now().astimezone().date().isoformat()
@@ -398,7 +653,11 @@ def todo_get_due_tasks(date: str | None = None, context=None) -> dict:
 
 
 @service(supports_response="only")
-def todo_complete_task(
+def todo_get_due_tasks(date: str | None = None, context=None) -> dict:
+    return _run_assistant("todo_get_due_tasks", _todo_get_due_tasks, date=date, context=context)
+
+
+def _todo_complete_task(
     task_id: int,
     due_date: str | None = None,
     context=None,
@@ -456,7 +715,15 @@ def todo_complete_task(
 
 
 @service(supports_response="only")
-def todo_delete_task(
+def todo_complete_task(
+    task_id: int,
+    due_date: str | None = None,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_complete_task", _todo_complete_task, task_id=task_id, due_date=due_date, context=context)
+
+
+def _todo_delete_task(
     task_id: int,
     confirmed: bool = False,
     context=None,
@@ -476,7 +743,15 @@ def todo_delete_task(
 
 
 @service(supports_response="only")
-def todo_get_task_history(
+def todo_delete_task(
+    task_id: int,
+    confirmed: bool = False,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_delete_task", _todo_delete_task, task_id=task_id, confirmed=confirmed, context=context)
+
+
+def _todo_get_task_history(
     task_id: int,
     limit: int = 50,
     offset: int = 0,
@@ -502,7 +777,16 @@ def todo_get_task_history(
 
 
 @service(supports_response="only")
-def todo_update_task(
+def todo_get_task_history(
+    task_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_get_task_history", _todo_get_task_history, task_id=task_id, limit=limit, offset=offset, context=context)
+
+
+def _todo_update_task(
     task_id: int,
     title: str | None = None,
     description: str | None = None,
@@ -694,7 +978,25 @@ def todo_update_task(
 
 
 @service(supports_response="only")
-def todo_skip_occurrence(
+def todo_update_task(
+    task_id: int,
+    title: str | None = None,
+    description: str | None = None,
+    assignment_scope: str | None = None,
+    assignee_username: str | None = None,
+    due_date: str | None = None,
+    start_due_date: str | None = None,
+    end_due_date: str | None = None,
+    recurrence_interval_days: int | None = None,
+    recurrence_mode: str | None = None,
+    recurrence_until: str | None = None,
+    clear_recurrence: bool = False,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_update_task", _todo_update_task, task_id=task_id, title=title, description=description, assignment_scope=assignment_scope, assignee_username=assignee_username, due_date=due_date, start_due_date=start_due_date, end_due_date=end_due_date, recurrence_interval_days=recurrence_interval_days, recurrence_mode=recurrence_mode, recurrence_until=recurrence_until, clear_recurrence=clear_recurrence, context=context)
+
+
+def _todo_skip_occurrence(
     task_id: int,
     due_date: str,
     context=None,
@@ -723,16 +1025,28 @@ def todo_skip_occurrence(
         return _assistant_error(exc, "occurrence skip")
 
 
+@service(supports_response="only")
+def todo_skip_occurrence(
+    task_id: int,
+    due_date: str,
+    context=None,
+) -> dict:
+    return _run_assistant("todo_skip_occurrence", _todo_skip_occurrence, task_id=task_id, due_date=due_date, context=context)
+
+
 @service
 async def initialize(db_path: str | None = None):
     """Initialize the configured backend database and synchronize HA users."""
     path = _resolved_db_path(db_path)
     try:
-        log.debug("Initializing todo-system backend with db_path=%s", path)
+        log.debug("Initializing todo-system backend")
         run_migrations(path)
         await sync_users_from_ha(path)
     except Exception as exc:  # pragma: no cover - defensive logging path
-        log.exception("Backend initialization failed", extra={"db_path": path})
+        log.error("Backend initialization failed error_type=%s", type(exc).__name__)
+        category = "database_unavailable" if isinstance(exc, sqlite3.Error) else "backend_initialization"
+        log.error("todo_critical_failure category=%s operation=initialize", category)
+        _alert_critical(category, "initialize")
         raise RuntimeError(f"backend initialization failed: {exc}") from exc
 
 
@@ -787,14 +1101,13 @@ async def sync_users_from_ha(db_path: Optional[str] = None) -> dict:
     return {"synced": count}
 
 
-@service(supports_response="only")
-def handle_request(action: str, params: dict, context=None) -> dict:
-    """Dispatch an action and return its result directly."""
+def _handle_request_impl(action: str, params: dict, context=None) -> dict:
     path = _resolved_db_path()
     params = params or {}
-    log.debug("Dispatching todo action %s", action)
 
     try:
+        if action == "get_operational_status":
+            return _operational_status(context, path)
         caller_ha_user_id = _resolve_caller_ha_user_id(context, path)
         if action == "list_due":
             return _redact_home_assistant_ids(_panel_project_due(list_due(
@@ -873,5 +1186,26 @@ def handle_request(action: str, params: dict, context=None) -> dict:
             ))
         raise ValueError(f"Unknown action: {action}")
     except Exception as exc:
-        log.exception("Todo action failed", extra={"action": action})
         raise RuntimeError(f"todo request failed for {action}: {exc}") from exc
+
+
+
+@service(supports_response="only")
+def handle_request(action: str, params: dict, context=None) -> dict:
+    """Dispatch an action and return its result directly."""
+    label = f"panel:{action}" if action in _PANEL_ACTIONS else "panel:invalid_action"
+    started = time.perf_counter()
+    outcome = "failed"
+    try:
+        result = _handle_request_impl(action, params, context=context)
+        outcome = "ok"
+        return result
+    except Exception as exc:
+        cause = exc.__cause__ or exc
+        if _failure_category(cause) is None:
+            outcome = "rejected"
+        else:
+            _critical_failure(cause, label)
+        raise
+    finally:
+        _record_operation(label, outcome, (time.perf_counter() - started) * 1000)

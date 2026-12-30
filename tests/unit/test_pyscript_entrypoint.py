@@ -644,5 +644,198 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                 self.assertEqual(call.kwargs.get("db_path"), expected_path)
 
 
+class TestOperationalVisibility(unittest.TestCase):
+    setUp = TestPyscriptEntryPoint.setUp
+    tearDown = TestPyscriptEntryPoint.tearDown
+    call_as_member = TestPyscriptEntryPoint.call_as_member
+
+    def configure_alerts(self, service="notify.test_target"):
+        self.module.ALERT_NOTIFY_SERVICE = service
+
+    def clock(self, start=1000.0):
+        state = {"now": start}
+        patcher = patch.object(self.module, "_now", lambda: state["now"])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return state
+
+    def status(self):
+        return self.call_as_member("get_operational_status")
+
+    def test_status_ready_after_membership_without_path_or_household_data(self):
+        result = self.status()
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(set(result), {"status", "metrics"})
+        self.assertNotIn(self.db_path, repr(result))
+        self.assertNotIn("member-one", repr(result))
+        self.assertNotIn("ha-member-1", repr(result))
+
+    def test_status_requires_current_member_and_returns_no_payload(self):
+        for context in (None, SimpleNamespace(user_id=None), SimpleNamespace(user_id="stranger")):
+            with self.subTest(context=context):
+                with self.assertRaisesRegex(RuntimeError, "authenticated household member"):
+                    self.module.handle_request("get_operational_status", {}, context=context)
+        self.notification_delivery.assert_not_called()
+
+    def test_missing_database_fails_closed_without_creating_file_and_alerts(self):
+        self.configure_alerts()
+        missing = Path(self.db_path).with_name("missing-status.sqlite")
+        self.assertFalse(missing.exists())
+        with patch.object(self.module, "DB_PATH", missing):
+            with self.assertRaises(RuntimeError) as caught:
+                self.module.handle_request(
+                    "get_operational_status", {}, context=self.caller_context
+                )
+        self.assertFalse(missing.exists())
+        self.assertNotIn(str(missing), str(caught.exception))
+        self.notification_delivery.assert_awaited_once()
+        domain, name, data = self.notification_delivery.await_args.args[:3]
+        self.assertEqual((domain, name), ("notify", "test_target"))
+        self.assertIn("database_unavailable", data["message"])
+        self.assertNotIn(str(missing), repr(data))
+
+    def test_failed_readiness_probe_reports_not_ready_without_details(self):
+        with patch.object(
+            self.module, "_probe_readiness", side_effect=sqlite3.OperationalError(f"boom {self.db_path}")
+        ):
+            result = self.status()
+        self.assertEqual(result["status"], "not_ready")
+        self.assertNotIn(self.db_path, repr(result))
+        self.assertNotIn("boom", repr(result))
+
+    def test_metric_labels_are_fixed_per_surface(self):
+        labels = set(self.status()["metrics"])
+        self.assertIn("panel:list_due", labels)
+        self.assertIn("panel:invalid_action", labels)
+        self.assertIn("panel:get_operational_status", labels)
+        for name in (
+            "todo_list_household_members", "todo_search_tasks", "todo_create_task",
+            "todo_get_due_tasks", "todo_complete_task", "todo_delete_task",
+            "todo_get_task_history", "todo_update_task", "todo_skip_occurrence",
+        ):
+            self.assertIn(f"assistant:{name}", labels)
+        with self.assertRaises(RuntimeError):
+            self.call_as_member("secret-member-one-action")
+        after = self.status()["metrics"]
+        self.assertEqual(after["panel:invalid_action"]["request_count"], 1)
+        self.assertNotIn("secret", repr(set(after)))
+
+    def test_metrics_formulas_and_trailing_five_minute_window(self):
+        clock = self.clock()
+        self.call_as_member("list_users")
+        self.call_as_member("list_users")
+        with self.assertRaises(RuntimeError):
+            self.call_as_member("update_task", {"task_id": 999, "fields": {"title": "x"}})
+        with self.assertRaises(RuntimeError):
+            self.call_as_member("update_task", {"task_id": 999, "fields": {"title": "x"}})
+        self.module.todo_list_household_members(context=self.caller_context)
+        metrics = self.status()["metrics"]
+        users = metrics["panel:list_users"]
+        self.assertEqual(users["request_count"], 2)
+        self.assertEqual(users["error_count"], 0)
+        self.assertEqual(users["error_rate"], 0)
+        self.assertEqual(users["throughput_per_minute"], 2 / 5)
+        self.assertGreaterEqual(users["max_latency_ms"], users["mean_latency_ms"])
+        self.assertGreater(users["max_latency_ms"], 0)
+        update = metrics["panel:update_task"]
+        self.assertEqual((update["request_count"], update["error_count"]), (2, 2))
+        self.assertEqual(update["error_rate"], 1)
+        self.assertEqual(metrics["assistant:todo_list_household_members"]["request_count"], 1)
+        idle = metrics["panel:delete_task"]
+        self.assertEqual(
+            (idle["request_count"], idle["error_rate"], idle["mean_latency_ms"],
+             idle["max_latency_ms"], idle["throughput_per_minute"]),
+            (0, 0, 0, 0, 0),
+        )
+        clock["now"] += 301
+        expired = self.status()["metrics"]["panel:list_users"]
+        self.assertEqual(expired["request_count"], 0)
+
+    def test_logs_are_structured_and_identity_free(self):
+        with self.assertLogs(self.module.log, level="INFO") as logs:
+            self.call_as_member(
+                "create_task",
+                {"task": {"title": "Secret chore", "assignment_scope": "individual",
+                          "assignee_ha_user_id": "ha-member-1"}},
+            )
+            self.module.todo_search_tasks(query="Secret chore", context=self.caller_context)
+        records = [r for r in logs.records if r.getMessage().startswith("todo_operation")]
+        self.assertEqual(
+            [r.operation for r in records], ["panel:create_task", "assistant:todo_search_tasks"]
+        )
+        text = "\n".join(r.getMessage() + repr(r.__dict__) for r in logs.records)
+        for forbidden in ("Secret chore", "ha-member-1", "member-one", self.db_path):
+            self.assertNotIn(forbidden, text)
+        for record in records:
+            self.assertEqual(record.outcome, "ok")
+            self.assertGreaterEqual(record.elapsed_ms, 0)
+
+    def test_expected_errors_do_not_alert_but_unexpected_failures_do(self):
+        self.configure_alerts()
+        with self.assertRaises(RuntimeError):
+            self.call_as_member("nonexistent")
+        with self.assertRaises(RuntimeError):
+            self.module.handle_request("list_users", {}, context=SimpleNamespace(user_id="stranger"))
+        result = self.module.todo_create_task(title=" ", context=self.caller_context)
+        self.assertEqual(result["status"], "error")
+        self.notification_delivery.assert_not_called()
+        with patch.object(self.module, "list_users", side_effect=KeyError("Secret chore")):
+            with self.assertRaises(RuntimeError):
+                self.call_as_member("list_users")
+        self.notification_delivery.assert_awaited_once()
+        message = self.notification_delivery.await_args.args[2]["message"]
+        self.assertIn("unexpected_operation_failure", message)
+        self.assertNotIn("Secret chore", message)
+        self.assertNotIn("ha-member-1", message)
+
+    def test_assistant_unexpected_failure_alerts_and_stays_explicit(self):
+        self.configure_alerts()
+        with patch.object(self.module, "list_users", side_effect=RuntimeError("kaboom")):
+            result = self.module.todo_list_household_members(context=self.caller_context)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("kaboom", result["error"])
+        self.notification_delivery.assert_awaited_once()
+
+    def test_alerts_deduplicated_per_category_for_five_minutes_while_counting(self):
+        self.configure_alerts()
+        clock = self.clock()
+        with patch.object(self.module, "list_users", side_effect=KeyError("x")):
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    self.call_as_member("list_users")
+        self.assertEqual(self.notification_delivery.await_count, 1)
+        self.assertEqual(self.status()["metrics"]["panel:list_users"]["error_count"], 3)
+        with patch.object(self.module, "list_users", side_effect=sqlite3.OperationalError("db")):
+            with self.assertRaises(RuntimeError):
+                self.call_as_member("list_users")
+        self.assertEqual(self.notification_delivery.await_count, 2)
+        self.assertIn("database_unavailable", self.notification_delivery.await_args.args[2]["message"])
+        clock["now"] += 301
+        with patch.object(self.module, "list_users", side_effect=KeyError("x")):
+            with self.assertRaises(RuntimeError):
+                self.call_as_member("list_users")
+        self.assertEqual(self.notification_delivery.await_count, 3)
+
+    def test_notification_failure_is_logged_and_original_error_preserved(self):
+        self.configure_alerts()
+        self.notification_delivery.side_effect = RuntimeError("notify down")
+        with patch.object(self.module, "list_users", side_effect=KeyError("x")):
+            with self.assertLogs(self.module.log, level="ERROR") as logs:
+                with self.assertRaises(RuntimeError) as caught:
+                    self.call_as_member("list_users")
+        self.assertIn("todo request failed for list_users", str(caught.exception))
+        self.assertIsInstance(caught.exception.__cause__, KeyError)
+        self.assertTrue(any("todo_alert_delivery_failed" in line for line in logs.output))
+
+    def test_unconfigured_notification_service_is_logged_explicitly(self):
+        self.configure_alerts("")
+        with patch.object(self.module, "list_users", side_effect=KeyError("x")):
+            with self.assertLogs(self.module.log, level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    self.call_as_member("list_users")
+        self.assertTrue(any("no_notification_service_configured" in l for l in logs.output))
+        self.notification_delivery.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

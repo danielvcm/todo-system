@@ -280,3 +280,41 @@ This is the source baseline recorded before runtime changes:
   named services. Maintain rollback restoring the old service files/module
   bundle without touching the database.
 - Backend behavior is tested against isolated temporary databases only.
+
+## Operational status implementation notes (T029/T030)
+
+- **Action**: `pyscript.handle_request` with `action: "get_operational_status"`
+  and empty params. Membership is verified first with a read-only SQLite
+  connection (`mode=ro`), so a missing database is never created. Failure
+  returns an explicit error (`membership could not be verified`) with no
+  status or metrics, and raises a `database_unavailable` alert.
+- **Result**: `{status: "ready" | "not_ready", metrics: {<label>: {request_count,
+  error_count, error_rate, mean_latency_ms, max_latency_ms,
+  throughput_per_minute}}}`. Every fixed label is always present (zeros when
+  idle). A failed read-only readiness probe yields `not_ready` with no path or
+  exception text.
+- **Window and reset**: Metrics cover the trailing five minutes, keep at most
+  5000 samples per label, live in process memory, reset on Pyscript
+  restart/reload, and are not audit data. The status request itself is counted
+  under `panel:get_operational_status` after its response is built.
+- **Logs**: `todo_operation operation=<label> outcome=<ok|rejected|failed>
+  elapsed_ms=<n>`, plus the same values as record attributes. Critical logs
+  carry only the fixed category, label, and exception type name. No HA IDs,
+  names, parameters, task data, tracebacks, or paths are logged.
+- **Alerts**: Only `database_unavailable` (any `sqlite3.Error` or failed
+  membership verification), `unexpected_operation_failure` (any error other
+  than `ValueError`/`TypeError`/`PermissionError`), and `backend_initialization`
+  (`initialize` failure) alert. Invalid requests, unknown actions, and
+  membership denials are counted as errors but never alert. At most one alert
+  per category per five minutes; suppressed failures are still logged and
+  counted. Alert text is `category=<c> operation=<fixed label>`.
+- **Delivery failure**: Logged as `todo_alert_delivery_failed`; the original
+  service error is still returned/raised. If no notification service is
+  configured, `todo_alert_not_delivered ... no_notification_service_configured`
+  is logged instead.
+- **Deployment prerequisite**: Set the notification target as
+  `domain.service` (for example `notify.mobile_app_<device>`) through the
+  `TODO_ALERT_NOTIFY_SERVICE` environment variable of the Home Assistant
+  process, or the `ALERT_NOTIFY_SERVICE` module constant in
+  `ha/pyscript/todo_services.py`. The target is deployment-specific and must
+  exist in Home Assistant before alerts are relied upon.

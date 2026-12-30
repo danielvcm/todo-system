@@ -185,6 +185,21 @@ Home Assistant notification service:
   alert for that category is sent per five minutes while every failure
   remains counted and logged.
 
+### Operational status quick check
+
+```text
+service: pyscript.handle_request
+data: {action: get_operational_status, params: {}}
+```
+
+Returns `status` (`ready`/`not_ready`) and per-label five-minute metrics;
+metrics reset on Pyscript restart. Configure the alert target with
+`TODO_ALERT_NOTIFY_SERVICE=notify.<service>` (or `ALERT_NOTIFY_SERVICE` in
+`ha/pyscript/todo_services.py`) and confirm that service exists in Home
+Assistant. Focused tests:
+`.venv/bin/python -m pytest tests/unit/test_pyscript_entrypoint.py`. See
+`contracts/shared-task-operations.md` for redaction and alert rules.
+
 ## Deployment documentation review
 
 Before deployment, confirm `docs/deployment.md` and the assistant quickstart

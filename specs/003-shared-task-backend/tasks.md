@@ -111,12 +111,12 @@
 
 ### Tests for User Story 5
 
-- [ ] T028 [P] [US5] Add tests for `get_operational_status` readiness against the explicit temporary database path, fail-closed membership verification with missing-database non-creation and no status payload, fixed per-surface operation labels, trailing-five-minute request/error counts and rate, mean/max latency and requests-per-minute formulas, identity-free structured logs, critical versus expected-error alerting, five-minute per-category alert deduplication, and notification-delivery failure preserving the original error in `tests/unit/test_pyscript_entrypoint.py`.
+- [X] T028 [P] [US5] Add tests for `get_operational_status` readiness against the explicit temporary database path, fail-closed membership verification with missing-database non-creation and no status payload, fixed per-surface operation labels, trailing-five-minute request/error counts and rate, mean/max latency and requests-per-minute formulas, identity-free structured logs, critical versus expected-error alerting, five-minute per-category alert deduplication, and notification-delivery failure preserving the original error in `tests/unit/test_pyscript_entrypoint.py`.
 
 ### Implementation for User Story 5
 
-- [ ] T029 [US5] Add the authenticated read-only `get_operational_status` action to the existing dispatcher, and instrument panel and assistant operations with bounded process-local metrics, structured identity-free logs, and critical-failure notifications through the configured Home Assistant notification service in `ha/pyscript/todo_services.py`.
-- [ ] T030 [P] [US5] Document the status action, metric window/reset behavior, redaction rules, critical-alert behavior, and notification-service deployment prerequisite in `specs/003-shared-task-backend/contracts/shared-task-operations.md` and `specs/003-shared-task-backend/quickstart.md`.
+- [X] T029 [US5] Add the authenticated read-only `get_operational_status` action to the existing dispatcher, and instrument panel and assistant operations with bounded process-local metrics, structured identity-free logs, and critical-failure notifications through the configured Home Assistant notification service in `ha/pyscript/todo_services.py`.
+- [X] T030 [P] [US5] Document the status action, metric window/reset behavior, redaction rules, critical-alert behavior, and notification-service deployment prerequisite in `specs/003-shared-task-backend/contracts/shared-task-operations.md` and `specs/003-shared-task-backend/quickstart.md`.
 
 **Checkpoint**: Readiness is checked without creating or modifying a database; status and logs reveal no household data; critical failures alert, while expected validation/authorization errors do not.
 
@@ -124,7 +124,7 @@
 
 **Purpose**: Run focused verification after all story changes.
 
-- [ ] T031 Run the focused backend, entrypoint, integration, and panel test suites plus the two-member shared-task and recurrence-skip Playwright journeys and deployment validation documented in `specs/003-shared-task-backend/quickstart.md`; confirm every case ID in the `spec.md` cross-interface matrix passes, tests use temporary databases, operational status/alerting checks pass, and no legacy runtime imports or duplicate service providers remain.
+- [X] T031 Run the focused backend, entrypoint, integration, and panel test suites plus the two-member shared-task and recurrence-skip Playwright journeys and deployment validation documented in `specs/003-shared-task-backend/quickstart.md`; confirm every case ID in the `spec.md` cross-interface matrix passes, tests use temporary databases, operational status/alerting checks pass, and no legacy runtime imports or duplicate service providers remain.
 
 ## Dependencies & Execution Order
 
