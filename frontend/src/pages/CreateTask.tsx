@@ -33,6 +33,8 @@ function isoWeekdayFromDate(isoDate: string): number | null {
   return ((parsed.getDay() + 6) % 7) + 1;
 }
 
+type ScheduleType = 'none' | 'single' | 'interval' | 'recurring';
+
 function CreateTask() {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
@@ -40,6 +42,8 @@ function CreateTask() {
   const [members, setMembers] = useState<string[]>([]);
   const [assignmentScope, setAssignmentScope] = useState('unassigned');
   const [assignee, setAssignee] = useState('');
+  const [scheduleType, setScheduleType] = useState<ScheduleType>('none');
+  const [dueDate, setDueDate] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [recurrence, setRecurrence] = useState('');
@@ -78,6 +82,27 @@ function CreateTask() {
     };
   }, []);
 
+  function handleScheduleTypeChange(nextType: ScheduleType) {
+    setScheduleType(nextType);
+    if (nextType !== 'single') {
+      setDueDate('');
+    }
+    if (nextType !== 'interval') {
+      setEndDate('');
+    }
+    if (nextType !== 'recurring') {
+      setRecurrence('');
+      setUntil('');
+      setByweekday([]);
+      setBymonthday('');
+    } else if (!recurrence) {
+      setRecurrence('daily');
+    }
+    if (nextType === 'none') {
+      setStartDate('');
+    }
+  }
+
   function handleRecurrenceChange(nextRecurrence: string) {
     setRecurrence(nextRecurrence);
     if (nextRecurrence === 'weekly' && byweekday.length === 0) {
@@ -114,10 +139,20 @@ function CreateTask() {
   const parsedMonthday = Number(bymonthday);
   const parsedSetpos = Number(bysetpos);
 
+  const intervalRangeError =
+    scheduleType === 'interval' && Boolean(startDate) && Boolean(endDate) && endDate < startDate
+      ? messages.invalidInterval
+      : null;
+
   const isValid = useMemo(() => {
-    const hasOneDate = Boolean(startDate) !== Boolean(endDate);
     let scheduleIsValid = false;
-    if (recurrence) {
+    if (scheduleType === 'none') {
+      scheduleIsValid = true;
+    } else if (scheduleType === 'single') {
+      scheduleIsValid = Boolean(dueDate);
+    } else if (scheduleType === 'interval') {
+      scheduleIsValid = Boolean(startDate) && Boolean(endDate) && endDate >= startDate;
+    } else if (scheduleType === 'recurring') {
       const validInterval = Number.isInteger(parsedInterval) && parsedInterval >= 1;
       const validUntil = !until || (Boolean(startDate) && until >= startDate);
       let validSelectors = true;
@@ -140,9 +175,7 @@ function CreateTask() {
             parsedSetpos !== 0;
         }
       }
-      scheduleIsValid = Boolean(startDate) && !endDate && validInterval && validUntil && validSelectors;
-    } else {
-      scheduleIsValid = !hasOneDate && (!startDate || !endDate || endDate >= startDate);
+      scheduleIsValid = Boolean(startDate) && Boolean(recurrence) && validInterval && validUntil && validSelectors;
     }
 
     return (
@@ -154,6 +187,8 @@ function CreateTask() {
     title,
     assignmentScope,
     assignee,
+    scheduleType,
+    dueDate,
     startDate,
     endDate,
     recurrence,
@@ -186,7 +221,12 @@ function CreateTask() {
       if (assignmentScope === 'individual') {
         task.assignee_username = assignee;
       }
-      if (recurrence) {
+      if (scheduleType === 'single') {
+        task.due_date = dueDate;
+      } else if (scheduleType === 'interval') {
+        task.start_due_date = startDate;
+        task.end_due_date = endDate;
+      } else if (scheduleType === 'recurring' && recurrence) {
         const recurrenceRule: Record<string, unknown> = {
           freq: recurrence,
           interval: parsedInterval,
@@ -207,9 +247,6 @@ function CreateTask() {
         }
         task.start_due_date = startDate;
         task.recurrence_rule = recurrenceRule;
-      } else if (startDate && endDate) {
-        task.start_due_date = startDate;
-        task.end_due_date = endDate;
       }
       await request('create_task', { task });
       navigate('/');
@@ -258,28 +295,68 @@ function CreateTask() {
             </label>
           ) : null}
           {membersError ? <p className="error">{membersError}</p> : null}
-          <div className="date-grid">
-            <label className="input-group">
-              <span>{messages.startDateLabel}</span>
-              <input type="date" value={startDate} onChange={(event) => handleStartDateChange(event.target.value)} />
-            </label>
-            <label className="input-group">
-              <span>{messages.endDateLabel}</span>
-              <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
-            </label>
-          </div>
           <label className="input-group">
-            <span>{messages.recurrenceLabel}</span>
-            <select value={recurrence} onChange={(event) => handleRecurrenceChange(event.target.value)}>
-              <option value="">None</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
+            <span>{messages.scheduleTypeLabel}</span>
+            <select
+              value={scheduleType}
+              onChange={(event) => handleScheduleTypeChange(event.target.value as ScheduleType)}
+            >
+              <option value="none">{messages.noScheduleOption}</option>
+              <option value="single">{messages.singleDateOption}</option>
+              <option value="interval">{messages.intervalOption}</option>
+              <option value="recurring">{messages.recurringOption}</option>
             </select>
           </label>
 
-          {recurrence ? (
+          {scheduleType === 'single' ? (
+            <label className="input-group">
+              <span>{messages.dueDateLabel}</span>
+              <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required />
+            </label>
+          ) : null}
+
+          {scheduleType === 'interval' ? (
             <>
+              <div className="date-grid">
+                <label className="input-group">
+                  <span>{messages.startDateLabel}</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(event) => handleStartDateChange(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="input-group">
+                  <span>{messages.endDateLabel}</span>
+                  <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
+                </label>
+              </div>
+              {intervalRangeError ? <p className="error">{intervalRangeError}</p> : null}
+            </>
+          ) : null}
+
+          {scheduleType === 'recurring' ? (
+            <>
+              <div className="date-grid">
+                <label className="input-group">
+                  <span>{messages.startDateLabel}</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(event) => handleStartDateChange(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="input-group">
+                  <span>{messages.recurrenceLabel}</span>
+                  <select value={recurrence} onChange={(event) => handleRecurrenceChange(event.target.value)}>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                </label>
+              </div>
               <div className="date-grid">
                 <label className="input-group">
                   <span>{messages.repeatEveryLabel}</span>

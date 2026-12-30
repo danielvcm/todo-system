@@ -38,6 +38,7 @@ describe('CreateTask', () => {
     await user.type(screen.getByLabelText(/description/i), 'Take out trash');
     await user.selectOptions(screen.getByLabelText(/assignment scope/i), 'individual');
     await user.selectOptions(await screen.findByLabelText(/assignee/i), 'sam');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'recurring');
     await user.type(screen.getByLabelText(/start date/i), '2026-06-27');
     await user.selectOptions(screen.getByLabelText(/recurrence/i), 'weekly');
 
@@ -90,6 +91,7 @@ describe('CreateTask', () => {
 
     renderCreateTask();
     await user.type(screen.getByLabelText(/title/i), 'Water plants');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'recurring');
     await user.type(screen.getByLabelText(/start date/i), '2026-06-14');
     await user.selectOptions(screen.getByLabelText(/recurrence/i), 'daily');
 
@@ -125,6 +127,7 @@ describe('CreateTask', () => {
 
     renderCreateTask();
     await user.type(screen.getByLabelText(/title/i), 'Deep clean');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'recurring');
     await user.type(screen.getByLabelText(/start date/i), '2026-06-01');
     await user.selectOptions(screen.getByLabelText(/recurrence/i), 'monthly');
     await user.selectOptions(screen.getByLabelText(/monthly pattern/i), 'weekday');
@@ -158,6 +161,7 @@ describe('CreateTask', () => {
 
     renderCreateTask();
     await user.type(screen.getByLabelText(/title/i), 'Pay rent');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'recurring');
     await user.type(screen.getByLabelText(/start date/i), '2026-01-31');
     await user.selectOptions(screen.getByLabelText(/recurrence/i), 'monthly');
     const intervalInput = screen.getByLabelText(/repeat every/i);
@@ -219,5 +223,108 @@ describe('CreateTask', () => {
 
     expect(await screen.findByText('Due Today Page')).toBeInTheDocument();
     expect(haConnector.request).toHaveBeenCalledTimes(1); // Only list_users, no create_task
+  });
+
+  it('submits a single due date task without interval or recurrence fields', async () => {
+    const user = userEvent.setup();
+    vi.mocked(haConnector.request)
+      .mockResolvedValueOnce({ users: [{ username: 'alex' }] })
+      .mockResolvedValueOnce({ created_id: 6, task: { id: 6 } });
+
+    renderCreateTask();
+    await user.type(screen.getByLabelText(/title/i), 'Submit meter reading');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'single');
+    await user.type(screen.getByLabelText(/due date/i), '2026-06-15');
+    await user.click(screen.getByRole('button', { name: /save task/i }));
+
+    expect(haConnector.request).toHaveBeenLastCalledWith('create_task', {
+      task: {
+        title: 'Submit meter reading',
+        description: '',
+        assignment_scope: 'unassigned',
+        due_date: '2026-06-15'
+      }
+    });
+    expect(await screen.findByText('Due Today Page')).toBeInTheDocument();
+  });
+
+  it('submits an inclusive due interval and requires both start and end dates', async () => {
+    const user = userEvent.setup();
+    vi.mocked(haConnector.request)
+      .mockResolvedValueOnce({ users: [{ username: 'alex' }] })
+      .mockResolvedValueOnce({ created_id: 7, task: { id: 7 } });
+
+    renderCreateTask();
+    await user.type(screen.getByLabelText(/title/i), 'Clean gutters');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'interval');
+
+    const submitButton = screen.getByRole('button', { name: /save task/i });
+    expect(submitButton).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/start date/i), '2026-06-14');
+    expect(submitButton).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/end date/i), '2026-06-17');
+    expect(submitButton).toBeEnabled();
+
+    await user.click(submitButton);
+
+    expect(haConnector.request).toHaveBeenLastCalledWith('create_task', {
+      task: {
+        title: 'Clean gutters',
+        description: '',
+        assignment_scope: 'unassigned',
+        start_due_date: '2026-06-14',
+        end_due_date: '2026-06-17'
+      }
+    });
+  });
+
+  it('rejects an invalid interval where end date precedes start date', async () => {
+    const user = userEvent.setup();
+    vi.mocked(haConnector.request).mockResolvedValueOnce({ users: [{ username: 'alex' }] });
+
+    renderCreateTask();
+    await user.type(screen.getByLabelText(/title/i), 'Invalid interval task');
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'interval');
+    await user.type(screen.getByLabelText(/start date/i), '2026-06-17');
+    await user.type(screen.getByLabelText(/end date/i), '2026-06-14');
+
+    expect(screen.getByText(/end date must be on or after the start date/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /save task/i })).toBeDisabled();
+    expect(haConnector.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps schedule forms mutually exclusive when switching schedule types', async () => {
+    const user = userEvent.setup();
+    vi.mocked(haConnector.request)
+      .mockResolvedValueOnce({ users: [{ username: 'alex' }] })
+      .mockResolvedValueOnce({ created_id: 8, task: { id: 8 } });
+
+    renderCreateTask();
+    await user.type(screen.getByLabelText(/title/i), 'Switch schedule');
+
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'single');
+    await user.type(screen.getByLabelText(/due date/i), '2026-06-20');
+    expect(screen.queryByLabelText(/start date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/recurrence/i)).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/schedule/i), 'interval');
+    expect(screen.queryByLabelText(/due date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/recurrence/i)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/start date/i), '2026-06-14');
+    await user.type(screen.getByLabelText(/end date/i), '2026-06-17');
+    await user.click(screen.getByRole('button', { name: /save task/i }));
+
+    expect(haConnector.request).toHaveBeenLastCalledWith('create_task', {
+      task: {
+        title: 'Switch schedule',
+        description: '',
+        assignment_scope: 'unassigned',
+        start_due_date: '2026-06-14',
+        end_due_date: '2026-06-17'
+      }
+    });
   });
 });
