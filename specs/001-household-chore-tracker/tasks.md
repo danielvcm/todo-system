@@ -89,9 +89,9 @@ custom interval rules; verify the stored rule and successive generated dates,
 including completion-relative behavior and an inclusive `until`.
 
 - [X] T024 [P] [US2] [Done in 003] Extend `tests/unit/test_recurrence.py` for five successive dates of each supported frequency, custom N-day/week/month intervals, generalized `after_completion`, inclusive `until`, clamped missing monthly dates/ordinals, overdue retention, skip anchoring, and legacy compatibility.
-- [ ] T025 [P] [US2] Add form regressions in `frontend/src/pages/CreateTask.test.tsx` for full canonical recurrence payloads (aligned with Feature 003 clamping and generalized `after_completion`), successful save/navigation, duplicate-submit prevention, and Back/Cancel without persistence.
+- [X] T025 [P] [US2] Add form regressions in `frontend/src/pages/CreateTask.test.tsx` for full canonical recurrence payloads (aligned with Feature 003 clamping and generalized `after_completion`), successful save/navigation, duplicate-submit prevention, and Back/Cancel without persistence.
 - [X] T026 [US2] [Done in 003] Implement generalized `after_completion` recurrence expansion in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py` supporting `daily`/`interval_days`, `weekly` (any `byweekday`), and `monthly` (`bymonthday` or `byweekday`+`bysetpos`) with nearest-window anchoring (ties forward).
-- [ ] T027 [US2] Extend `frontend/src/pages/CreateTask.tsx` with full recurrence controls (custom N-day/week/month `interval`, ISO `byweekday`, `bymonthday`, `byweekday`+`bysetpos`, `fixed_interval`/`after_completion` mode, inclusive `until`), Back/Cancel returning to Due Today, duplicate-submit prevention, and save refresh/navigation.
+- [X] T027 [US2] Extend `frontend/src/pages/CreateTask.tsx` with full recurrence controls (custom N-day/week/month `interval`, ISO `byweekday`, `bymonthday`, `byweekday`+`bysetpos`, `fixed_interval`/`after_completion` mode, inclusive `until`), Back/Cancel returning to Due Today, duplicate-submit prevention, and save refresh/navigation.
 - [X] T028 [P] [US2] [Done in 003] Add a create-and-expand integration regression in `tests/integration/test_assistant_actions.py` using a temporary database to verify canonical JSON persistence and the direct created-task result.
 
 **Checkpoint**: Supported recurring tasks are created once and expand correctly
