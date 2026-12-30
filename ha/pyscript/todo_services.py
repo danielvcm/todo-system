@@ -32,6 +32,7 @@ from todo_system.users_utils import (
     get_ha_users,
     get_user_by_username,
     list_users,
+    resolve_current_member,
 )
 
 
@@ -215,6 +216,38 @@ def todo_list_household_members(context=None) -> dict:
         return _assistant_error(exc, "member retrieval")
 
 
+def _project_search_results(results: dict, path: str) -> dict:
+    username_by_id = _assistant_usernames(path)
+    projected = []
+    for item in results["tasks"]:
+        scope = item["assignment_scope"]
+        if scope == "shared":
+            assignees = sorted(set(username_by_id.values()), key=str.casefold)
+        elif scope == "individual":
+            username = username_by_id.get(item.get("_assignee_ha_user_id"))
+            assignees = [username] if username else []
+        else:
+            assignees = []
+        projected.append({
+            "task_id": item["task_id"],
+            "title": item["title"],
+            "description": item["description"],
+            "assignment_scope": scope,
+            "assignee_usernames": assignees,
+            "due_date": item["due_date"],
+            "start_due_date": item["start_due_date"],
+            "end_due_date": item["end_due_date"],
+            "recurrence_rule": item["recurrence_rule"],
+            "matched_due_date": item["matched_due_date"],
+            "completed_occurrence": item["completed_occurrence"],
+        })
+    return {
+        "reference_date": results["reference_date"],
+        "truncated": results["truncated"],
+        "tasks": projected,
+    }
+
+
 @service(supports_response="only")
 def todo_search_tasks(
     query: str | None = None,
@@ -222,20 +255,13 @@ def todo_search_tasks(
     schedule_status: str = "any",
     reference_date: str | None = None,
     include_completed: bool = False,
+    limit: int = 10,
     context=None,
 ) -> dict:
     try:
         path, _caller = _assistant_context(context)
-        if query is not None:
-            if not isinstance(query, str) or not query.strip():
-                raise ValueError("query must contain non-whitespace text")
-            query = query.strip()
-        if schedule_status not in ("any", "unscheduled"):
-            raise ValueError("schedule_status must be any or unscheduled")
         if reference_date is not None:
             reference_date = _assistant_iso_date(reference_date, "reference_date")
-        if type(include_completed) is not bool:
-            raise ValueError("include_completed must be a boolean")
         if (
             query is None
             and assignee_username is None
@@ -259,39 +285,12 @@ def todo_search_tasks(
             schedule_status=schedule_status,
             reference_date=reference_date,
             include_completed=include_completed,
+            limit=limit,
             db_path=path,
         )
-        username_by_id = _assistant_usernames(path)
-        projected = []
-        for item in results["tasks"]:
-            scope = item["assignment_scope"]
-            if scope == "shared":
-                assignees = sorted(set(username_by_id.values()), key=str.casefold)
-            elif scope == "individual":
-                username = username_by_id.get(item.get("_assignee_ha_user_id"))
-                assignees = [username] if username else []
-            else:
-                assignees = []
-            projected.append({
-                "task_id": item["task_id"],
-                "title": item["title"],
-                "description": item["description"],
-                "assignment_scope": scope,
-                "assignee_usernames": assignees,
-                "due_date": item["due_date"],
-                "start_due_date": item["start_due_date"],
-                "end_due_date": item["end_due_date"],
-                "recurrence_rule": item["recurrence_rule"],
-                "matched_due_date": item["matched_due_date"],
-                "completed_occurrence": item["completed_occurrence"],
-            })
         return {
             "status": "ok",
-            "data": {
-                "reference_date": results["reference_date"],
-                "truncated": results["truncated"],
-                "tasks": projected,
-            },
+            "data": _project_search_results(results, path),
         }
     except Exception as exc:
         return _assistant_error(exc, "task search")
@@ -429,7 +428,7 @@ def todo_complete_task(
             due_list = list_due(
                 due_date,
                 db_path=path,
-                caller_ha_user_id=caller,
+                caller_ha_user_id=None,
             )
             if not any(item["task_id"] == task_id for item in due_list["occurrences"]):
                 raise ValueError("task occurrence is not applicable on the requested due_date")
@@ -467,17 +466,10 @@ def todo_delete_task(
         task_id = _assistant_task_id(task_id)
         if type(confirmed) is not bool or not confirmed:
             raise ValueError("deletion requires confirmed: true")
-        with DatabaseConnection(path) as conn:
-            row = conn.execute(
-                "SELECT title FROM tasks WHERE id = ?",
-                (task_id,),
-            ).fetchone()
-        if row is None:
-            raise ValueError("task does not exist")
-        delete_task(task_id, db_path=path, caller_ha_user_id=caller)
+        deleted = delete_task(task_id, db_path=path, caller_ha_user_id=caller)
         return {
             "status": "ok",
-            "data": {"task_id": task_id, "title": row[0], "deleted": True},
+            "data": {"task_id": task_id, "title": deleted["title"], "deleted": True},
         }
     except Exception as exc:
         return _assistant_error(exc, "task deletion")
@@ -854,21 +846,23 @@ def handle_request(action: str, params: dict, context=None) -> dict:
                 db_path=path,
                 caller_ha_user_id=caller_ha_user_id,
             ))
-        if action == "search_tasks":
-            return _redact_home_assistant_ids(shared_search_tasks(
+        if action in ("search_tasks", "list_tasks"):
+            assignee_id = params.get("assignee_ha_user_id")
+            if params.get("assignee_username") is not None:
+                assignee_id = resolve_current_member(
+                    params["assignee_username"], db_path=path
+                )["ha_user_id"]
+            results = shared_search_tasks(
                 query=params.get("query"),
-                assignee_ha_user_id=params.get("assignee_ha_user_id"),
+                assignee_ha_user_id=assignee_id,
                 schedule_status=params.get("schedule_status", "any"),
-                reference_date=params.get("reference_date"),
+                reference_date=params.get("reference_date")
+                or (params.get("date") if action == "list_tasks" else None),
                 include_completed=params.get("include_completed", False),
+                limit=params.get("limit", 10),
                 db_path=path,
-            ))
-        if action == "list_tasks":
-            return _redact_home_assistant_ids(shared_search_tasks(
-                assignee_ha_user_id=params.get("assignee_ha_user_id"),
-                reference_date=params.get("date"),
-                db_path=path,
-            ))
+            )
+            return _redact_home_assistant_ids(_project_search_results(results, path))
         if action == "skip_occurrence":
             return _redact_home_assistant_ids(skip_occurrence(
                 params.get("task_id"),

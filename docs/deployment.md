@@ -15,24 +15,23 @@ HA_CONFIG_DIR=/config
 # HA_SSH_IDENTITY_FILE=/home/your-user/.ssh/homeassistant_key
 ```
 
-Once saved, run the deployment helper(s) needed for the change from the
-repository root:
+Once saved, run the single unified deployment script from the repository root:
 
 ```bash
-./scripts/deploy_to_ha.sh
-./scripts/deploy_assistant_actions.sh
-./scripts/deploy_todo_services.sh
+./scripts/deploy_to_ha.sh                   # Build & deploy everything (default / --all)
+./scripts/deploy_to_ha.sh --backend-only    # Deploy todo_services.py + todo_system backend
+./scripts/deploy_to_ha.sh --assistant-only  # Deploy backend/Pyscript + assistant_actions.yaml
+./scripts/deploy_to_ha.sh --frontend-only   # Build & deploy frontend/dist/ only
+./scripts/deploy_to_ha.sh --rollback /config/.todo_system_backups/<timestamp>
 ```
 
-Install frontend dependencies once after cloning/updating the repository: `cd frontend && npm ci`. Environment variables already set in the shell override values in `.env`. When `HA_SSH_IDENTITY_FILE` is set, the scripts use that key with `IdentitiesOnly=yes`; the key itself never goes into `.env`.
+Install frontend dependencies once after cloning/updating the repository: `cd frontend && npm ci`. Environment variables already set in the shell override values in `.env`. When `HA_SSH_IDENTITY_FILE` is set, the script uses that key with `IdentitiesOnly=yes`; the key itself never goes into `.env`.
 
-- `deploy_to_ha.sh` builds and copies the frontend, then invokes
-  `deploy_todo_services.sh` for the task-service entry point and backend
-  package. With remote `rsync` available, it removes stale files only inside
-  `/config/www/todo-system/`; backend deployment does not delete extra files.
-- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/`, assistant modules to `/config/pyscript/modules/pyscripts/`, the canonical `todo_system` package to `/config/horacio_tailored_components/todo_system_backend/todo_system/`, and script definitions to `/config/scripts/assistant_actions.yaml`. It does not build the frontend or move the SQLite database.
-- `deploy_todo_services.sh` copies `ha/pyscript/todo_services.py` to `/config/pyscript/` and the `todo_system` package to `/config/horacio_tailored_components/todo_system_backend/todo_system/`. It preserves this layout and does not copy, recreate, or migrate the database.
-- These scripts require SSH. They use `rsync` over SSH when it is installed locally and remotely; otherwise they use SSH/SCP.
+- `deploy_to_ha.sh` is the sole deployment script (`deploy_assistant_actions.sh`, `deploy_todo_services.sh`, and `deploy_to_ha.ps1` have been removed).
+- It uses `rsync` over SSH when installed locally and remotely; otherwise it falls back to SSH/SCP. With remote `rsync`, it removes stale files only inside `/config/www/todo-system/`.
+- Before overwriting any deployed files, it saves a timestamped backup under `/config/.todo_system_backups/<timestamp>/` (including `/config/www/todo-system/`, `todo_services.py`, `assistant_actions.py`, `modules/pyscripts/`, and `assistant_actions.yaml`).
+- When deploying backend/assistant files, it removes stale `/config/pyscript/assistant_actions.py` and `/config/pyscript/modules/pyscripts/` copies and verifies the canonical layout.
+- It never copies, replaces, moves, recreates, or migrates the SQLite database. The live production database is `/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite` (matching `todo_system.config.DEFAULT_DB`).
 
 Configure `configuration.yaml` with `script: !include_dir_merge_named scripts/` to load the deployed definitions. If using a single `scripts.yaml`, manually merge the definitions from `/config/scripts/assistant_actions.yaml`; the action deploy helper does not overwrite that file. After deploying Pyscript files, reload Pyscript; after deploying assistant actions, also reload scripts and expose the desired scripts to Assist. Back up the configured SQLite file before deploying schema changes.
 
@@ -78,26 +77,41 @@ The source-controlled counterparts are `ha/pyscript/todo_services.py` and
 
 ## Assistant action-only deployment and rollback
 
-Deploy only the action runtime with:
+Deploy only the backend, Pyscript entrypoint, and assistant scripts without rebuilding the frontend:
 
 ```bash
-./scripts/deploy_assistant_actions.sh
+./scripts/deploy_to_ha.sh --assistant-only
 ```
 
-The action deploy copies `ha/pyscript/assistant_actions.py`,
-`ha/pyscripts/*.py`, the canonical backend package, and
-`ha/assistant_actions.yaml` to their Pyscript, custom-component, and scripts
-locations under `/config`. Both the panel and assistant actions then use the
-same task implementation and configured database. It does not build or copy
-the frontend and does not copy, replace, or migrate the SQLite database. Back up the existing
-`/config/data/todo.sqlite` file (or the configured `TODO_DB_PATH`) before
-deployment.
+The script installs the sole canonical Pyscript entrypoint
+`ha/pyscript/todo_services.py`, the canonical `todo_system` backend package,
+and `ha/assistant_actions.yaml` to their Pyscript, custom-component, and
+scripts locations under `/config`. It does **not** deploy the retired
+`ha/pyscript/assistant_actions.py` entrypoint or copy `ha/pyscripts/` to
+`/config/pyscript/modules/pyscripts/`. Both the panel dispatcher
+(`pyscript.handle_request`) and the nine named assistant services (the eight
+preserved services plus `pyscript.todo_skip_occurrence`) share the same task
+implementation and configured `todo_system.config.DB_PATH` database
+(`/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite`
+or any existing `TODO_DB_PATH` override). It does not copy, replace, move, or
+migrate the SQLite database.
 
-After copying, reload Pyscript and scripts, then verify the eight
-`pyscript.todo_*` services and corresponding `script.todo_*` tools.
+Before overwriting files, the script creates a timestamped backup under
+`/config/.todo_system_backups/<timestamp>/` (including `/config/www/todo-system/`
+when deploying the frontend), installs the canonical files, removes any stale
+`/config/pyscript/assistant_actions.py` and `/config/pyscript/modules/pyscripts/`
+copies, and verifies the resulting layout. After copying, reload Pyscript and
+scripts, then verify the panel dispatcher, the eight preserved `pyscript.todo_*`
+services plus `pyscript.todo_skip_occurrence`, and their corresponding
+`script.todo_*` tools.
 
-To roll back, restore the previously saved Pyscript entry point/modules and
-`/config/scripts/assistant_actions.yaml`, reload Pyscript and scripts, and
-remove the assistant tool exposure in Voice assistants. Restore the SQLite
-backup only if a migration or data write caused a data integrity problem; the
-action deploy itself does not modify the database.
+To roll back (including the frontend bundle if it was backed up) without
+modifying the database:
+
+```bash
+./scripts/deploy_to_ha.sh --rollback /config/.todo_system_backups/<timestamp>
+```
+
+Then reload Pyscript and Home Assistant scripts, and hard-refresh the panel.
+Restore the SQLite backup only if a migration or data write caused a data
+integrity problem; deploy and rollback never modify the database.

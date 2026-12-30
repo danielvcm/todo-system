@@ -357,11 +357,15 @@ def delete_task(
         raise ValueError("task_id required")
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
-        cur.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        if cur.rowcount == 0:
+        row = cur.execute(
+            "SELECT title FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if row is None:
             raise ValueError("task does not exist")
+        cur.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
         conn.commit()
-    return {"deleted_id": task_id}
+    return {"deleted_id": task_id, "title": row[0]}
 
 
 def complete_occurrence(

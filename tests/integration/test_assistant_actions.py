@@ -12,33 +12,114 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ha.pyscripts.todo_db import run_migrations
-from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import (
-    run_migrations as run_backend_migrations,
-)
-from ha.horacio_tailored_components.todo_system_backend.todo_system import (
-    tasks_utils as shared_tasks,
-)
-from ha.pyscripts.todo_services import create_task, create_user, list_due
-from ha.pyscripts.assistant_actions import (
-    complete_assistant_task,
-    create_assistant_task,
-    delete_assistant_task,
-    get_due_assistant_tasks,
-    get_task_history_assistant,
-    search_assistant_tasks,
-    update_assistant_task,
-)
-
 ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_BACKEND_PATH = ROOT / "ha" / "horacio_tailored_components" / "todo_system_backend"
 CANONICAL_ENTRYPOINT_PATH = ROOT / "ha" / "pyscript" / "todo_services.py"
+
+if str(CANONICAL_BACKEND_PATH) not in sys.path:
+    sys.path.insert(0, str(CANONICAL_BACKEND_PATH))
+
+from todo_system.todo_db import run_migrations, run_migrations as run_backend_migrations
+from todo_system import tasks_utils as shared_tasks
+from todo_system.tasks_utils import create_task, list_due
+from todo_system.users_utils import create_user
 
 
 def _identity_service(function=None, **_kwargs):
     if function is None:
         return lambda decorated: decorated
     return function
+
+
+def _canonical_module_for_db(db_path: str):
+    config = importlib.import_module("todo_system.config")
+    spec = importlib.util.spec_from_file_location(
+        f"todo_services_legacy_compat_{id(db_path)}",
+        CANONICAL_ENTRYPOINT_PATH,
+    )
+    module = importlib.util.module_from_spec(spec)
+    with (
+        patch.object(builtins, "service", _identity_service, create=True),
+        patch.object(config, "DB_PATH", Path(db_path)),
+    ):
+        spec.loader.exec_module(module)
+    module.DB_PATH = Path(db_path)
+    return module
+
+
+def _first_member_context(db_path: str):
+    run_backend_migrations(db_path)
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT ha_user_id FROM users ORDER BY id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                ("ha-test-caller", "test-caller"),
+            )
+            conn.commit()
+            user_id = "ha-test-caller"
+        else:
+            user_id = row[0]
+    return SimpleNamespace(user_id=user_id)
+
+
+def create_assistant_task(payload: dict, db_path: str):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_create_task(**payload, context=_first_member_context(db_path))
+
+
+def get_due_assistant_tasks(date_value: str | None = None, db_path: str | None = None):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_get_due_tasks(date_value, context=_first_member_context(db_path))
+
+
+def complete_assistant_task(
+    task_id: int,
+    due_date: str | None = None,
+    db_path: str | None = None,
+):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_complete_task(
+        task_id, due_date, context=_first_member_context(db_path)
+    )
+
+
+def update_assistant_task(payload: dict, db_path: str | None = None):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_update_task(
+        **payload, context=_first_member_context(db_path)
+    )
+
+
+def delete_assistant_task(
+    task_id: int, confirmed: bool = False, db_path: str | None = None
+):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_delete_task(
+        task_id, confirmed=confirmed, context=_first_member_context(db_path)
+    )
+
+
+def search_assistant_tasks(payload: dict, db_path: str | None = None):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_search_tasks(
+        **payload,
+        context=_first_member_context(db_path),
+    )
+
+
+def get_task_history_assistant(
+    task_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: str | None = None,
+):
+    module = _canonical_module_for_db(db_path)
+    return module.todo_get_task_history(
+        task_id, limit=limit, offset=offset, context=_first_member_context(db_path)
+    )
 
 
 class TestAssistantActionMigration(unittest.TestCase):
@@ -94,7 +175,6 @@ class TestAssistantActionMigration(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        self.assertEqual(run_migrations(self.db_path), 3)
         self.assertEqual(run_backend_migrations(self.db_path), 3)
         conn = sqlite3.connect(self.db_path)
         rows = conn.execute(
@@ -529,6 +609,7 @@ class TestAssistantActionMigration(unittest.TestCase):
 
         result = complete_assistant_task(
             task["data"]["task_id"],
+            due_date=task_due_date,
             db_path=self.db_path,
         )
 
@@ -558,7 +639,7 @@ class TestAssistantActionMigration(unittest.TestCase):
             db_path=self.db_path,
         )
         create_task(
-            {"title": "Recurring", "assignment_scope": "unassigned",
+            {"title": "Recurring", "assignment_scope": "shared",
              "start_due_date": "2026-12-07",
              "recurrence_rule": '{"interval_days": 7, "mode": "fixed_interval"}'},
             db_path=self.db_path,
@@ -647,7 +728,7 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertEqual(individual_to_shared["status"], "ok")
 
         partial = update_assistant_task(
-            {"task_id": task_id, "title": "After", "description": None},
+            {"task_id": task_id, "title": "After", "description": ""},
             self.db_path,
         )
         self.assertEqual(partial["status"], "ok")
@@ -662,7 +743,7 @@ class TestAssistantActionMigration(unittest.TestCase):
         conn.close()
         self.assertEqual(
             row,
-            ("After", None, "shared", None, "2026-12-21"),
+            ("After", "", "shared", None, "2026-12-21"),
         )
         self.assertEqual(count, 1)
 
@@ -726,6 +807,7 @@ class TestAssistantActionMigration(unittest.TestCase):
         created = create_assistant_task(
             {
                 "title": "Recurring task",
+                "assignment_scope": "shared",
                 "start_due_date": start_date.isoformat(),
                 "recurrence_interval_days": 7,
                 "recurrence_mode": "after_completion",
@@ -744,7 +826,11 @@ class TestAssistantActionMigration(unittest.TestCase):
             [item["task_id"] for item in first_due["data"]["occurrences"]],
             [task_id],
         )
-        completed = complete_assistant_task(task_id, db_path=self.db_path)
+        completed = complete_assistant_task(
+            task_id,
+            due_date=start_date.isoformat(),
+            db_path=self.db_path,
+        )
         self.assertEqual(completed["status"], "ok")
         self.assertEqual(completed["data"]["due_date"], start_date.isoformat())
         self.assertEqual(
@@ -812,7 +898,7 @@ class TestAssistantActionMigration(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "error")
-        self.assertIn(start_date.isoformat(), result["error"])
+        self.assertIn("not applicable", result["error"])
 
     def test_search_filters_assignments_and_unscheduled_schedules(self):
         run_migrations(self.db_path)
@@ -1734,6 +1820,113 @@ class TestUs1CanonicalCrossInterfaceParity(unittest.TestCase):
                 self.modules["assistant"].todo_skip_occurrence(a_ac_id, start_ac, context=bad_ctx)["status"],
                 "error",
             )
+
+    def test_search_delete_and_history_matrix_across_surfaces(self):
+        today = datetime.now().astimezone().date().isoformat()
+        self.modules["assistant"].DB_PATH = Path(self.db_paths["assistant"])
+
+        p_task = self._panel_call(
+            "create_task",
+            {
+                "task": {
+                    "title": "Clean kitchen sink",
+                    "assignment_scope": "individual",
+                    "assignee_username": "member-one",
+                    "due_date": today,
+                }
+            },
+        )["created_id"]
+        a_task = self.modules["assistant"].todo_create_task(
+            title="Clean kitchen sink",
+            assignment_scope="individual",
+            assignee_username="member-one",
+            due_date=today,
+            context=self.caller,
+        )["data"]["task_id"]
+
+        # SRCH-01: matching supported filters return the same bounded result + PRIV-01
+        p_srch = self._panel_call(
+            "search_tasks",
+            {"query": "kitchen", "assignee_username": "member-one", "reference_date": today},
+        )
+        a_srch = self.modules["assistant"].todo_search_tasks(
+            query="kitchen",
+            assignee_username="member-one",
+            reference_date=today,
+            context=self.caller,
+        )["data"]
+        self.assertEqual(len(p_srch["tasks"]), 1)
+        self.assertEqual(len(a_srch["tasks"]), 1)
+        self.assertEqual(p_srch["tasks"][0]["title"], "Clean kitchen sink")
+        self.assertEqual(p_srch["tasks"][0]["assignee_usernames"], ["member-one"])
+        self.assertEqual(a_srch["tasks"][0]["assignee_usernames"], ["member-one"])
+        self.assertNotIn("ha-member-1", repr(p_srch))
+        self.assertNotIn("ha-member-1", repr(a_srch))
+
+        # SRCH-02: valid query with no matches returns empty result
+        p_empty = self._panel_call("search_tasks", {"query": "nonexistent-xyz"})
+        a_empty = self.modules["assistant"].todo_search_tasks(
+            query="nonexistent-xyz",
+            context=self.caller,
+        )["data"]
+        self.assertEqual(p_empty["tasks"], [])
+        self.assertEqual(a_empty["tasks"], [])
+
+        # SRCH-03: malformed query returns explicit validation error
+        with self.assertRaisesRegex(RuntimeError, "query"):
+            self._panel_call("search_tasks", {"query": "   "})
+        bad_q = self.modules["assistant"].todo_search_tasks(
+            query="   ",
+            context=self.caller,
+        )
+        self.assertEqual(bad_q["status"], "error")
+
+        # SRCH-04: non-positive limit returns explicit validation error
+        for bad_limit in (0, -5):
+            with self.assertRaisesRegex(RuntimeError, "limit"):
+                self._panel_call(
+                    "search_tasks",
+                    {"query": "kitchen", "limit": bad_limit},
+                )
+            bad_l = self.modules["assistant"].todo_search_tasks(
+                query="kitchen",
+                limit=bad_limit,
+                context=self.caller,
+            )
+            self.assertEqual(bad_l["status"], "error")
+
+        # HIST-03: unknown task returns explicit not-found error
+        with self.assertRaisesRegex(RuntimeError, "does not exist"):
+            self._panel_call("get_task_history", {"task_id": 99999})
+        bad_h = self.modules["assistant"].todo_get_task_history(99999, context=self.caller)
+        self.assertEqual(bad_h["status"], "error")
+
+        # DEL-01: delete existing task and dependent occurrences
+        self._panel_call("complete_occurrence", {"task_id": p_task, "due_date": today})
+        self.modules["assistant"].todo_complete_task(a_task, today, context=self.caller)
+        p_del = self._panel_call("delete_task", {"task_id": p_task})
+        a_del = self.modules["assistant"].todo_delete_task(
+            a_task,
+            confirmed=True,
+            context=self.caller,
+        )
+        self.assertEqual(p_del["deleted_id"], p_task)
+        self.assertTrue(a_del["data"]["deleted"])
+        self.assertEqual(self._panel_call("search_tasks", {"query": "kitchen"})["tasks"], [])
+        self.assertEqual(
+            self.modules["assistant"].todo_search_tasks(query="kitchen", context=self.caller)["data"]["tasks"],
+            [],
+        )
+
+        # DEL-02: unknown task returns explicit not-found error
+        with self.assertRaisesRegex(RuntimeError, "does not exist"):
+            self._panel_call("delete_task", {"task_id": p_task})
+        bad_del = self.modules["assistant"].todo_delete_task(
+            a_task,
+            confirmed=True,
+            context=self.caller,
+        )
+        self.assertEqual(bad_del["status"], "error")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,15 @@
 # Implementation Plan: Assistant Task Actions
 
+> **Superseded architecture notice (2026-12-30)**: The separate
+> `ha/pyscript/assistant_actions.py` entrypoint and `ha/pyscripts/` module
+> bundle described in this historical plan have been superseded by
+> [Feature 003: Shared Task Backend](../003-shared-task-backend/plan.md).
+> `ha/pyscript/todo_services.py` is now the sole Pyscript service entrypoint,
+> serving `pyscript.handle_request`, the eight preserved assistant services,
+> and `pyscript.todo_skip_occurrence` directly against the canonical
+> `todo_system` package. This document and its task record are retained for
+> historical reference.
+
 **Branch**: `feature/002-assistant-task-actions` *(planned; current checkout remains `feature/001-household-chore-tracker`)* | **Date**: 2026-12-20 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/002-assistant-task-actions/spec.md`

@@ -3,7 +3,12 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from ._utils import DatabaseConnection
-from .recurrence import next_after_completion_due_date, parse_recurrence
+from .recurrence import (
+    iter_windows,
+    next_after_completion_due_date,
+    next_window_after,
+    parse_recurrence,
+)
 
 
 def _closest_occurrence_date(
@@ -45,43 +50,28 @@ def _nearest_open_window_date(
     return None
 
 
-def _nearest_open_fixed_date(
-    start_date: date,
-    interval_days: int,
+def _nearest_open_fixed_window_date(
+    task: dict,
     target: date,
     completed_dates: set[str],
 ) -> str | None:
-    if target < start_date:
-        previous = None
-        following = start_date
-    else:
-        elapsed = (target - start_date).days
-        previous = start_date + timedelta(
-            days=(elapsed // interval_days) * interval_days
-        )
-        following = (
-            previous
-            if previous == target
-            else previous + timedelta(days=interval_days)
-        )
-
-    for offset in range(len(completed_dates) + 2):
-        candidates = []
-        if previous is not None:
-            candidate = previous - timedelta(days=offset * interval_days)
-            if candidate >= start_date and candidate.isoformat() not in completed_dates:
-                candidates.append(
-                    (abs((candidate - target).days), candidate.isoformat())
-                )
-        candidate = following + timedelta(days=offset * interval_days)
-        if candidate.isoformat() not in completed_dates:
-            candidates.append(
-                (abs((candidate - target).days), candidate.isoformat())
-            )
-        if candidates:
-            candidates.sort()
-            return candidates[0][1]
-    return None
+    candidates: list[tuple[int, str]] = []
+    windows = list(iter_windows(task, target))
+    following = next_window_after(task, target)
+    if following is not None:
+        windows.append(following)
+    for win_start, win_end in windows:
+        if any(
+            win_start.isoformat() <= d <= win_end.isoformat()
+            for d in completed_dates
+        ):
+            continue
+        rep = max(win_start, min(target, win_end))
+        candidates.append((abs((rep - target).days), win_start.isoformat()))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][1]
 
 
 def search_tasks(
@@ -90,13 +80,20 @@ def search_tasks(
     schedule_status: str = "any",
     reference_date: Optional[str] = None,
     include_completed: bool = False,
+    limit: int = 10,
     db_path: Optional[str] = None,
 ) -> dict:
-    """Return at most ten task candidates, prioritizing open work."""
+    """Return at most `limit` task candidates, prioritizing open work."""
+    if query is not None:
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must contain non-whitespace text")
+        query = query.strip()
     if schedule_status not in ("any", "unscheduled"):
         raise ValueError("invalid schedule_status")
     if type(include_completed) is not bool:
         raise ValueError("include_completed must be a boolean")
+    if type(limit) is not int or limit <= 0:
+        raise ValueError("limit must be a positive integer")
 
     target = datetime.now().astimezone().date()
     if reference_date:
@@ -212,9 +209,8 @@ def search_tasks(
                     if rule["mode"] == "after_completion":
                         open_due_date = next_after_completion_due_date(task)
                     else:
-                        open_due_date = _nearest_open_fixed_date(
-                            start_date,
-                            rule["interval_days"],
+                        open_due_date = _nearest_open_fixed_window_date(
+                            task,
                             target,
                             completed_dates,
                         )
@@ -223,18 +219,12 @@ def search_tasks(
 
                     for occurrence_date, timestamp in completed_rows:
                         try:
-                            occurrence_day = date.fromisoformat(occurrence_date)
+                            date.fromisoformat(occurrence_date)
                         except (TypeError, ValueError):
                             continue
-                        elapsed = (occurrence_day - start_date).days
-                        if (
-                            rule["mode"] == "after_completion"
-                            or elapsed >= 0
-                            and elapsed % rule["interval_days"] == 0
-                        ):
-                            completed_candidates.append(
-                                (occurrence_date, timestamp)
-                            )
+                        completed_candidates.append(
+                            (occurrence_date, timestamp)
+                        )
 
                 if include_completed:
                     completed_date, timestamp = _closest_occurrence_date(
@@ -287,6 +277,6 @@ def search_tasks(
     results = [ranked[4] for ranked in ranked_results]
     return {
         "reference_date": target.isoformat(),
-        "truncated": len(ranked_results) > 10,
-        "tasks": results[:10],
+        "truncated": len(ranked_results) > limit,
+        "tasks": results[:limit],
     }

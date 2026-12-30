@@ -34,17 +34,14 @@ for the Home Assistant custom panel; follow repository-configured runtimes.
 **Primary Dependencies**: Home Assistant, Pyscript, SQLite, React, React
 Router, Vite, Vitest, Testing Library, pytest, and Playwright.
 
-**Storage**: The one existing production SQLite database is
-`/config/horacio_tailored_components/todo_system_backend/todo_system/data/todo.sqlite`,
-accessed through `todo_system._utils.DatabaseConnection`. This is separate
-from the backend Python package directory at
+**Storage**: The one existing production SQLite database (confirmed on the
+live Home Assistant host) is
+`/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite`,
+accessed through `todo_system._utils.DatabaseConnection`. This matches
+`todo_system.config.DEFAULT_DB` (`HERE.parent / "data" / "todo.sqlite"`), and
+is separate from the backend Python package directory at
 `/config/horacio_tailored_components/todo_system_backend/todo_system/`.
-`todo_system.config.DB_PATH` must resolve to that existing database file in
-Home Assistant. The current code default points to a sibling
-`todo_system_backend/data/todo.sqlite`, so deployment configuration or the
-backend path resolution must ensure it does not open or create a second
-database. No new database, relocation, recreation, or consolidation migration
-is planned.
+No new database, relocation, recreation, or consolidation migration is planned.
 
 **Testing**: pytest unit and integration tests against temporary SQLite files;
 Vitest/Testing Library for panel behavior; Playwright for critical panel
@@ -290,8 +287,7 @@ tests/
 └── e2e/
 
 scripts/
-├── deploy_assistant_actions.sh  # service file/backend/scripts; no package copy
-└── deploy_todo_services.sh
+└── deploy_to_ha.sh  # unified deploy (--all, --backend-only, --assistant-only, --frontend-only, --rollback)
 ```
 
 **Structure Decision**: The `todo_system` package under

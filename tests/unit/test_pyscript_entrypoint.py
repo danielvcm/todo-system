@@ -532,11 +532,28 @@ class TestPyscriptEntryPoint(unittest.TestCase):
         self.assertNotIn("until", rule)
 
     def test_panel_dispatcher_calls_reusable_operations_without_assistant_wrappers(self):
-        with patch.object(
-            self.module,
+        assistant_wrappers = (
+            "todo_list_household_members",
+            "todo_search_tasks",
             "todo_create_task",
-            side_effect=AssertionError("assistant adapter must not be used"),
-        ) as assistant_create:
+            "todo_get_due_tasks",
+            "todo_complete_task",
+            "todo_skip_occurrence",
+            "todo_update_task",
+            "todo_delete_task",
+            "todo_get_task_history",
+        )
+        patches = [
+            patch.object(
+                self.module,
+                name,
+                side_effect=AssertionError(f"{name} must not be called by panel"),
+            )
+            for name in assistant_wrappers
+        ]
+        for p in patches:
+            p.start()
+        try:
             created = self.call_as_member(
                 "create_task",
                 {
@@ -548,49 +565,52 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                     },
                 },
             )
-        assistant_create.assert_not_called()
-        task_id = created["created_id"]
+            task_id = created["created_id"]
 
-        members = self.call_as_member("list_users")
-        tasks = self.call_as_member("list_tasks", {"query": "Panel operation"})
-        search = self.call_as_member("search_tasks", {"query": "Panel operation"})
-        due = self.call_as_member("list_due", {"date": "2026-06-27"})
-        self.assertEqual(members["users"][0]["username"], "member-one")
-        self.assertEqual(tasks["tasks"][0]["task_id"], task_id)
-        self.assertEqual(search["tasks"][0]["task_id"], task_id)
-        self.assertEqual(due["occurrences"][0]["task_id"], task_id)
+            members = self.call_as_member("list_users")
+            tasks = self.call_as_member("list_tasks", {"query": "Panel operation"})
+            search = self.call_as_member("search_tasks", {"query": "Panel operation"})
+            due = self.call_as_member("list_due", {"date": "2026-06-27"})
+            self.assertEqual(members["users"][0]["username"], "member-one")
+            self.assertEqual(tasks["tasks"][0]["task_id"], task_id)
+            self.assertEqual(search["tasks"][0]["task_id"], task_id)
+            self.assertEqual(search["tasks"][0]["assignee_usernames"], ["member-one"])
+            self.assertEqual(due["occurrences"][0]["task_id"], task_id)
 
-        updated = self.call_as_member(
-            "update_task",
-            {"task_id": task_id, "fields": {"description": "changed"}},
-        )
-        self.assertEqual(updated["updated_id"], task_id)
-        completed = self.call_as_member(
-            "complete_occurrence",
-            {"task_id": task_id, "due_date": "2026-06-27"},
-        )
-        self.assertEqual(completed["completed"]["task_id"], task_id)
-        history = self.call_as_member("get_task_history", {"task_id": task_id})
-        self.assertEqual(history["total"], 1)
-
-        deletable = self.call_as_member(
-            "create_task",
-            {"task": {"title": "Delete via panel"}},
-        )
-        deleted = self.call_as_member(
-            "delete_task",
-            {"task_id": deletable["created_id"]},
-        )
-        self.assertEqual(deleted["deleted_id"], deletable["created_id"])
-        for result in (members, tasks, search, due, updated, completed, history):
-            self.assertNotIn("ha-member-1", repr(result))
-            self.assertNotIn("assignee_ha_user_id", repr(result))
-
-        with self.assertRaisesRegex(RuntimeError, "only recurring occurrences"):
-            self.call_as_member(
-                "skip_occurrence",
+            updated = self.call_as_member(
+                "update_task",
+                {"task_id": task_id, "fields": {"description": "changed"}},
+            )
+            self.assertEqual(updated["updated_id"], task_id)
+            completed = self.call_as_member(
+                "complete_occurrence",
                 {"task_id": task_id, "due_date": "2026-06-27"},
             )
+            self.assertEqual(completed["completed"]["task_id"], task_id)
+            history = self.call_as_member("get_task_history", {"task_id": task_id})
+            self.assertEqual(history["total"], 1)
+
+            deletable = self.call_as_member(
+                "create_task",
+                {"task": {"title": "Delete via panel"}},
+            )
+            deleted = self.call_as_member(
+                "delete_task",
+                {"task_id": deletable["created_id"]},
+            )
+            self.assertEqual(deleted["deleted_id"], deletable["created_id"])
+            for result in (members, tasks, search, due, updated, completed, history):
+                self.assertNotIn("ha-member-1", repr(result))
+                self.assertNotIn("assignee_ha_user_id", repr(result))
+
+            with self.assertRaisesRegex(RuntimeError, "only recurring occurrences"):
+                self.call_as_member(
+                    "skip_occurrence",
+                    {"task_id": task_id, "due_date": "2026-06-27"},
+                )
+        finally:
+            for p in patches:
+                p.stop()
 
     def test_all_service_surfaces_pass_resolved_db_path_explicitly(self):
         expected_path = str(Path(self.db_path).resolve())
