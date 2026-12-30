@@ -87,7 +87,7 @@ no external network dependency is introduced.
   - Backend Python package directory:
     `/config/horacio_tailored_components/todo_system_backend/todo_system/`.
   - The only production SQLite database file:
-    `/config/horacio_tailored_components/todo_system_backend/todo_system/data/todo.sqlite`.
+    `/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite`.
   Ensure the resolved `todo_system.config.DB_PATH` points to that file; do not
   use or create a second database at the code's current sibling-directory
   default.

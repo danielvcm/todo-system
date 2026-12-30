@@ -27,38 +27,59 @@ exist. Code consolidation alone does not require another database migration.
 
 ## Implementation Already Completed
 
-The existing plan/task history and checked items T001-T017 record completed
-setup and foundational work. The current source also confirms these pieces:
+The existing plan/task history (T001-T017) and implemented
+[Feature 003](../003-shared-task-backend/spec.md) establish the current
+baseline:
 
 - The frontend connector calls `pyscript.handle_request`, requests a service
-  response, consumes direct results, and surfaces rejected calls.
-- The panel service resolves the configured backend database path and derives
-  the caller identity from Home Assistant service context before dispatch.
-- Create/update validate mutually exclusive schedule forms; recurrence rules
-  are parsed and validated as JSON objects and serialized for the existing
-  SQLite text column.
-- The schema migrations add `assignment_scope` and
-  `completed_by_ha_user_id`; task operations persist assignment scope and can
-  store a completion actor. The backend has reusable task and search helpers,
-  and integration coverage already proves that assistant-created tasks can be
-  read through the shared backend and panel-created tasks through assistant
-  retrieval.
-- The panel currently has Due Today and task creation routes. Its assignee
-  field still accepts an opaque value, and it has no scope selector, current
-  member lookup, task list, or task history route.
+  response, consumes direct results, and surfaces rejected calls. It already
+  includes `skip_occurrence` (stale `create_user` types remain to be removed).
+- `ha/pyscript/todo_services.py` is the **sole** deployed Pyscript entrypoint,
+  hosting both `pyscript.handle_request` (including `skip_occurrence`,
+  `search_tasks`, and `get_operational_status`) and the nine direct top-level
+  assistant `todo_*` services. Legacy `ha/pyscript/assistant_actions.py`,
+  `ha/pyscripts/`, and the split deploy scripts were retired and unified into
+  `scripts/deploy_to_ha.sh`.
+- Canonical recurrence expansion, period-grouped windows `[earliest, latest]`,
+  **clamping** of missing monthly dates/ordinals, generalized
+  `after_completion` nearest-window anchoring (ties forward), overdue
+  retention (max one unresolved occurrence per task), inclusive `until`, and
+  explicit skip (stored in `occurrences.data`) are implemented in
+  `todo_system`.
+- Schema migrations, caller-context enforcement, assignment scope persistence,
+  personal Due Today filtering, interval-wide closure, idempotent completion
+  with actor attribution, and `list_users`/scope controls in
+  `frontend/src/pages/CreateTask.tsx` and `frontend/src/pages/DueToday.tsx`
+  are implemented.
+- Operational visibility (structured identity-free logs, trailing-5-minute
+  bounded metrics, `get_operational_status`, and deduplicated critical alerts)
+  is live in `ha/pyscript/todo_services.py`.
 
-Do not repeat completed transport/setup or schema-migration tasks. This is not
-completion of the full feature. The canonical recurrence parser accepts the
-current JSON rule forms, but the backend expander still expands only legacy
-`interval_days` rules; calendar recurrence expansion and the full
-completion-relative contract remain unfinished. The panel-facing
-`ha/pyscripts/todo_services.py` still contains task behavior rather than
-delegating every operation, and assistant adapters still perform
-domain-specific validation/projection in addition to calling shared helpers.
-The backend suppresses a completed due window in due retrieval and preserves
-the first completion timestamp/actor, but the completion operation does not
-yet enforce all window-wide and already-completed error semantics. Existing
-task rows and checked setup tasks must be preserved.
+**Remaining Feature 001 work**:
+
+- Extend `list_due` (and `complete_occurrence` if needed for overdue
+  one-time/interval dates) so uncompleted overdue one-time tasks
+  (`due_date < date`) and uncompleted overdue interval tasks
+  (`end_due_date < date`) appear in Due Today alongside overdue recurring
+  occurrences, and render a clear overdue indicator in `OccurrenceRow.tsx` /
+  `DueList.tsx`.
+- Extend `CreateTask.tsx` with full canonical recurrence controls (custom
+  `interval`, ISO `byweekday`, `bymonthday`/`bysetpos`, `mode`, inclusive
+  `until`), explicit single-date vs interval vs recurrence selection,
+  Back/Cancel, duplicate-submit prevention, and navigation/refresh after save.
+- Add task list, task detail, and completion history routes in
+  `frontend/src/App.tsx` and pages under `frontend/src/pages/` (verifying any
+  remaining filter/pagination gaps in `list_tasks` / `get_task_history`).
+- Clean up `frontend/src/services/haConnector.ts` types (remove stale
+  `create_user`, type `completed_by_username`, `search_tasks`, and
+  `get_operational_status`).
+- Complete light/dark Home Assistant theme polish and E2E assertions across all
+  routes, then run full frontend/backend/Playwright validation including
+  Feature 003 regressions.
+
+Preserve existing task rows, checked setup tasks, and all Feature 003
+guarantees (including the nine named assistant services, skip lifecycle, and
+observability instrumentation).
 
 ## Technical Context
 
@@ -71,10 +92,11 @@ Vitest, Testing Library, pytest, and Playwright.
 
 **Application Layout**:
 
-- Pyscript service entry point: `ha/pyscript/todo_services.py`.
-- Assistant Pyscript entry point: `ha/pyscript/assistant_actions.py`.
-- Assistant adapter logic: `ha/pyscripts/assistant_actions.py`.
-- Recovered backend package: `ha/horacio_tailored_components/todo_system_backend/todo_system/`.
+- Sole Pyscript service entry point: `ha/pyscript/todo_services.py` (panel
+  dispatcher plus nine direct top-level `todo_*` assistant services).
+- Canonical backend package: `ha/horacio_tailored_components/todo_system_backend/todo_system/`.
+- Unified deployment script: `scripts/deploy_to_ha.sh` (`--all`,
+  `--backend-only`, `--assistant-only`, `--frontend-only`, `--rollback`).
 - Frontend: `frontend/src/`; built assets served by Home Assistant from
   `/local/todo-system/`.
 - Automated tests: `tests/unit/`, `tests/integration/`,
@@ -96,11 +118,13 @@ behavior to `todo_system`; the assistant may retain its own interaction
 confirmation and response projection.
 
 **Storage and Migration**: Keep `todo_system.config.DB_PATH` authoritative,
-including its supported override. Migrations for assignment scope and
-completion actor are already present in the canonical backend and its
-compatibility copy. Preserve their existing data behavior; do not add another
-migration solely to consolidate code. Never move, recreate, copy, or inspect
-production data during local tests.
+including its supported override. The confirmed live Home Assistant production
+SQLite file is
+`/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite`.
+Migrations for assignment scope and completion actor are already present in
+the canonical backend. Preserve their existing data behavior; do not add
+another migration solely to consolidate code. Never move, recreate, copy, or
+inspect production data during local tests.
 
 - `tasks.assignment_scope` is `individual`, `shared`, or `unassigned`;
   existing rows are backfilled based on the current assignee.
@@ -114,30 +138,29 @@ their paths explicitly to every storage operation in tests.
 or name. The service resolves that value to the stored HA user ID, and
 assistant/user-facing task results expose readable member names, never HA user
 IDs. Individual tasks require one current assignee; shared and unassigned
-tasks prohibit one. The backend supports explicit assignment scope, but the
-current panel still accepts an opaque assignee value and does not yet provide
-the specified member/scope controls. Existing rows retain their individual or
+tasks prohibit one. Feature 003 implemented explicit assignment scope and
+current-member username controls in `CreateTask.tsx` and `DueToday.tsx`;
+remaining UI work covers full recurrence/schedule controls and task
+list/detail/history routes. Existing rows retain their individual or
 unassigned meaning.
 
 **Recurrence**: Preserve the canonical JSON rule format in `spec.md` and the
-existing `recurrence_rule` column. Implement daily, ISO-weekday weekly,
+existing `recurrence_rule` column. Maintain daily, ISO-weekday weekly,
 monthly-by-day and monthly-by-weekday rules, custom N-day/week/month intervals,
-fixed and completion-relative modes, inclusive `until`, and skipping absent
-calendar dates/ordinals. Retain legacy `interval_days` rows as fixed intervals.
-`after_completion` must support custom interval schedules, not calendar
-selectors. Expand and test these rules in the deployed backend, not only in the
-separate assistant-action package.
+fixed and completion-relative modes, inclusive `until`, **clamping** of absent
+calendar dates/ordinals, period-grouped windows `[earliest, latest]`, overdue
+retention, and explicit skip. Retain legacy `interval_days` rows.
+`after_completion` applies to all canonical patterns using nearest-window
+anchoring (ties forward).
 
 **Completion Semantics**: A due interval is one actionable occurrence across
 its inclusive window. Completion on any eligible date closes that interval
 for all remaining dates. Repeated or concurrent completion must fail as
 already completed without changing the original actor or timestamp. Persist
 the authenticated completer and return their readable name in history.
-The schema and persistence path support completion attribution, and due
-retrieval suppresses a window after a completion. The completion operation
-still needs to enforce interval-wide closure and the specified repeated or
-concurrent already-completed error. Recurring tasks continue on the same task
-according to their recurrence mode.
+Feature 003 enforces interval-wide closure, atomic completion writes, and
+already-completed errors preserving the original actor and timestamp.
+Recurring tasks continue on the same task according to their recurrence mode.
 
 **Testing**:
 
@@ -157,12 +180,16 @@ local development and automated tests run without a live Home Assistant.
 Completion is visible in the next retrieval, within the specification's
 one-minute limit. No external service or additional server.
 
-**Constraints**: Preserve the current entry point, package location, public
-service boundary, configured database path, and existing records. Do not add
-app-managed passwords, role hierarchy, or an authorization distinction based
-on assignment. Production SQLite storage must be encrypted at rest and have
-restricted file permissions. Do not treat successful service dispatch as
-evidence that an operation's database behavior is correct.
+**Constraints**: Preserve the current sole entry point
+(`ha/pyscript/todo_services.py`), package location, public service boundary,
+all nine named `todo_*` assistant services, Feature 003 observability
+instrumentation (structured identity-free logs, bounded metrics,
+`get_operational_status`, deduplicated critical alerts), configured database
+path, and existing records. Do not add app-managed passwords, role hierarchy,
+or an authorization distinction based on assignment. Production SQLite storage
+must be encrypted at rest and have restricted file permissions. Do not treat
+successful service dispatch as evidence that an operation's database behavior
+is correct.
 
 **Scale/Scope**: One household with 1–6 Home Assistant members; task creation,
 assignment, schedule expansion, personal Due Today, task listing, completion,
@@ -234,20 +261,17 @@ is required.
    listing and history filters required by the user scenarios. History returns
    completed records with the readable completer; filter and paginate without
    exposing HA IDs.
-7. **Preserve completed work.** The foundational transport, explicit database
-   path handling, schedule validation, and recurrence parsing already exist.
-   Keep their tests and checked task items; plan only gaps exposed by the
-   updated specification and verified source behavior.
-8. **Consolidate around the canonical backend.** As required by
-   [Feature 003](../003-shared-task-backend/spec.md), route both panel and
-   assistant task behavior through reusable operations in `todo_system`.
-   Keep Pyscript and assistant adapters responsible for platform identity,
-   request/response translation, and assistant-only interaction safeguards,
-   not domain rules. Preserve the existing service contracts and package
-   layout; make only narrow additive changes to
-   `ha/pyscripts/todo_services.py`, and retire duplicate code or deployment
-   steps only after caller inventory and compatibility tests. Every assistant
-   adapter must pass the resolved backend `DB_PATH` explicitly.
+7. **Preserve completed work.** See **Implementation Already Completed**
+   above for the authoritative baseline (T001-T017 and Feature 003 tasks).
+   Keep their tests and checked task items; plan only the remaining UI,
+   routing, theme, and verification gaps.
+8. **Consolidate around the canonical backend.** Both panel and assistant task
+   behavior route through reusable operations in `todo_system` inside the sole
+   `ha/pyscript/todo_services.py` entrypoint (implemented in
+   [Feature 003](../003-shared-task-backend/spec.md)). Keep service functions
+   responsible for platform identity, request/response translation, and
+   assistant-only interaction safeguards, not domain rules. Every service
+   function must pass the resolved backend `DB_PATH` explicitly.
 
 ## Project Structure
 
@@ -260,10 +284,7 @@ frontend/src/
 
 ha/
 ├── pyscript/
-│   ├── todo_services.py
-│   └── assistant_actions.py
-├── pyscripts/
-│   └── assistant_actions.py
+│   └── todo_services.py
 └── horacio_tailored_components/todo_system_backend/todo_system/
     ├── config.py
     ├── recurrence.py
@@ -295,43 +316,36 @@ service, database, or deployment project.
 
 ## Execution and Validation
 
-1. Keep the completed migration and identity work; run focused regressions
-   against temporary databases to verify current schema backfills, caller
-   identity, and the configured production database path remains untouched.
-2. Inventory panel/assistant operations, public contracts, callers, duplicate
-   behavior, and deployment steps before changing any task service. Route both
-   surfaces to the canonical backend without changing required Pyscript
-   entrypoints or assistant-facing contracts.
-3. Complete recurrence expansion and completion-relative scheduling in the
-   recovered backend, retaining legacy behavior and checking successive
-   occurrences, inclusive `until`, missing-date skips, and deduplication.
-4. Implement personal Due Today filtering, explicit assignment controls, and
-   current-member selection; verify individual/shared/unassigned visibility
-   for two or more members and that shared tasks appear once through both
-   interfaces.
-5. Make interval completion close the window and make repeated/concurrent
-   completion return an already-completed error without changing the first
-   completion. Include actor identity in history.
-6. Provide reusable backend operations for every current assistant task
-   capability and ensure the panel can call them without depending on
-   assistant-specific request, response, or confirmation behavior. Keep later
-   panel-only views out of this feature.
-7. Retire duplicate task logic or deployment steps only after caller inventory
-   proves they are unnecessary; preserve compatibility adapters and service
-   contracts. Update deployment documentation and the assistant quickstart
-   to describe the shared architecture and unchanged database path.
-8. Run targeted frontend tests/build, backend tests against temporary
-   databases, cross-interface integration/entry-point tests, and local
-   Playwright journeys. Perform the live HA smoke test only when a dedicated
-   test environment is available.
+1. *(Done groundwork / Feature 003)* Migration, identity, caller-context
+   enforcement, and backend consolidation into `todo_system` and
+   `ha/pyscript/todo_services.py` are complete; legacy duplicate modules and
+   split deploy scripts are retired, and the production database path remains
+   unchanged.
+2. *(Done groundwork / Feature 003)* Canonical recurrence expansion,
+   generalized `after_completion`, clamped missing monthly dates/ordinals,
+   inclusive `until`, deduplication, personal Due Today filtering, interval
+   closure, atomic already-completed errors, and readable actor attribution
+   are implemented.
+3. *(Remaining)* Complete `CreateTask.tsx` canonical recurrence and
+   single-date/interval schedule controls, Back/Cancel, duplicate-submit
+   prevention, and save navigation/refresh.
+4. *(Remaining)* Verify/extend `list_tasks` and `get_task_history` filters,
+   add task list/detail/history routes, and clean up `haConnector.ts` types.
+5. *(Remaining)* Finish light/dark Home Assistant theme polish and E2E
+   assertions across all routes, then run targeted frontend tests/build,
+   backend tests against temporary databases, cross-interface regressions,
+   and local Playwright journeys. Verify CI gates cover these checks. Perform
+   the live HA smoke test only when a dedicated test environment is available.
 
-**Task alignment**: Keep T001-T017 checked in `tasks.md`. Treat schema
-migrations, panel caller-context enforcement, connector/path handling, and
-schedule validation/parsing as completed groundwork. Remaining tasks cover
-full recurrence expansion, shared-operation delegation and parity, panel
-assignment/member controls, interval completion errors, readable completion
-history, and the specified panel list/detail behavior. Add Feature 003 work
-without repeating the completed migration or transport tasks.
+**Task alignment**: Keep T001-T017 and all `[Done in 003]` tasks checked in
+`tasks.md`. Remaining tasks cover overdue one-time/interval Due Today support
+and badges (`T053`–`T055`), full `CreateTask.tsx` recurrence and schedule
+controls (`T025`, `T027`, `T039`, `T041`), `list_tasks` / `get_task_history`
+filter/pagination verification (`T033`–`T034`), task list/detail/history routes
+(`T037`–`T038`), `haConnector.ts` type cleanup (`T056`), light/dark theme polish
+and E2E assertions (`T045`–`T046`), docs reconciliation (`T047`), final
+test/build/CI validation (`T048`–`T050`, `T052`), and the optional HA smoke
+test (`T051`).
 
 ## Acceptance Gates
 
@@ -341,8 +355,8 @@ without repeating the completed migration or transport tasks.
   one-time dates, inclusive intervals, recurrence, assignment scope, and
   completed occurrence suppression.
 - **SC-003**: Validate at least five successive occurrences for common
-  recurrence types, plus custom intervals, missing-date skips, and inclusive
-  `until`.
+  recurrence types, plus custom intervals, clamped missing monthly
+  dates/ordinals, and inclusive `until`.
 - **SC-004**: A completion is persisted and appears in history within one
   minute, including the readable completing member for new records.
 - **SC-005**: Automated assignment acceptance cases show individual tasks

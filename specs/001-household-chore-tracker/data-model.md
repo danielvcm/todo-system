@@ -20,6 +20,11 @@ must initialize a separate temporary database and pass its path explicitly.
 - `username` TEXT
 - `data` TEXT -- JSON metadata, including the current readable HA display name
 
+Projection precedence for user-facing `username`, `assignee_username`, and
+`completed_by_username`: prefer `users.username` when non-empty; otherwise
+fall back to the display name stored in `users.data`. Never fall back to
+`ha_user_id`.
+
 Home Assistant authentication is the identity source. The service maps
 `context.user_id` to `ha_user_id`; a user-provided request field is never
 trusted as caller identity. The HA ID remains internal and is not included in
@@ -29,7 +34,7 @@ from synchronized member metadata.
 ### tasks
 
 - `id` INTEGER PRIMARY KEY AUTOINCREMENT
-- `title` TEXT NOT NULL
+- `title` TEXT NOT NULL -- must be non-empty after trimming; no strict max length for MVP
 - `description` TEXT NULL
 - `assignee_ha_user_id` TEXT NULL -- internal ID, only for individual tasks
 - `assignment_scope` TEXT NOT NULL -- `individual`, `shared`, `unassigned`
@@ -61,7 +66,7 @@ schedule. For recurrence, `start_due_date` is the anchor and optional
   an interval occurrence
 - `completed_at` TEXT NULL
 - `completed_by_ha_user_id` TEXT NULL -- internal HA user ID for new completions
-- `data` TEXT NULL
+- `data` TEXT NULL -- JSON metadata; Feature 003 stores additive `state: "skipped"`, `skipped_at`, and internal `skipped_by_ha_user_id` keys for skipped recurring occurrences without adding columns
 
 Constraint: `UNIQUE(task_id, due_date)` prevents duplicate persisted
 task/date rows. Historical completed rows keep a null completer because the
@@ -74,8 +79,14 @@ the task ineligible for every other date in that interval. Completion checks
 and writes must be serialized so concurrent requests cannot create a second
 completion on another date or overwrite the original actor.
 
-An occurrence is eligible only when its date matches a one-time due date,
-falls within an inclusive interval, or is produced by the recurrence rule.
+An occurrence is eligible when its date matches a one-time due date (or is an
+uncompleted overdue one-time task, recording `occurrences.due_date` as the
+original `tasks.due_date`), falls within an inclusive due interval (or is an
+uncompleted overdue due interval, recording `occurrences.due_date` as the
+original `tasks.end_due_date`), or is produced by the recurrence rule
+(recording `occurrences.due_date` as the original scheduled `window_start`).
+In all cases, `occurrences.completed_at` records the actual completion
+timestamp.
 Recurring tasks remain the same task row. Repeated completion of an already
 completed occurrence returns an already-completed error and preserves the
 first completion time and member.
@@ -109,14 +120,24 @@ Supported `freq` values are `daily`, `weekly`, and `monthly`; `interval` is a
 positive integer. Weekly patterns use ISO weekdays. Monthly day patterns use
 `bymonthday`; monthly weekday-of-month patterns use `byweekday` and
 `bysetpos`. `mode` is `fixed_interval` or `after_completion`; omission means
-`fixed_interval`. Completion-relative mode is for custom N-day, N-week, and
-N-month intervals, not calendar selectors. Missing month dates and weekday
-ordinals are skipped rather than clamped. `until` is inclusive. Explicit
-excluded dates are outside the MVP.
+`fixed_interval`. Completion-relative mode applies to **all** canonical
+patterns (`daily`/`interval_days`, `weekly` with any `byweekday`, and
+`monthly` with `bymonthday` or `byweekday`+`bysetpos`), mapping the local
+completion or skip date to the nearest period window `[earliest, latest]` (ties
+select the following window) before advancing by the configured whole-period
+interval. Missing month dates and weekday ordinals are **clamped** to the
+last/first valid day or matching weekday in the target month rather than
+skipped, for both `fixed_interval` and `after_completion`. `until` is
+inclusive; an unresolved final occurrence remains actionable after the cutoff,
+and resolving it produces no later occurrence. Explicit excluded dates are
+outside the MVP.
 
-The current backend parser validates canonical rules, but its expansion path
-still handles legacy `interval_days` only. Do not treat canonical rules as
-operational until the recovered backend expansion and completion tests pass.
+Matching scheduled dates in a recurrence period form one inclusive occurrence
+window `[earliest, latest]`. Incomplete recurring occurrences remain open and
+overdue until completed or explicitly skipped (at most one unresolved
+occurrence per task). Feature 003 implemented canonical recurrence expansion,
+window grouping, clamping, overdue retention, and explicit skip in the
+canonical `todo_system` backend.
 
 ## Migration strategy
 
@@ -132,8 +153,12 @@ operational until the recovered backend expansion and completion tests pass.
 ## Database and date handling
 
 - Resolve the active path from `todo_system.config.DB_PATH`, including
-  `TODO_DB_PATH` when configured for isolated tests.
-- Store due and completion dates as household-local `YYYY-MM-DD`.
+  `TODO_DB_PATH` when configured for isolated tests. The confirmed live Home
+  Assistant production SQLite path is
+  `/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite`.
+- Store due and completion dates as household-local `YYYY-MM-DD`, resolved
+  from Home Assistant's configured `time_zone` (falling back to UTC only when
+  unset) to avoid DST shift drift on date boundaries.
 - Preserve WAL journaling, configured SQLite pragmas, and short transactions.
 - Restrict production database file access and use encrypted storage.
 - Do not use the assistant-action package's database path or defaults for this
