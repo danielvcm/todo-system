@@ -71,24 +71,30 @@
 - **Evidence**: Backend `config.py`, assistant adapter code, and the
   repository-specific deployment constraints.
 
-## Decision 5: Keep the current schema and derive recurrence windows
+## Decision 5: Keep recurrence state without schema changes
 
 - **Decision**: Reuse existing task schedule fields, recurrence-rule JSON,
   completion records, and schema migrations. Group generated dates within
   each recurrence period as one inclusive occurrence window bounded by the
   earliest and latest matching scheduled dates. One scheduled date means a
   one-day window; a period with no matching date produces no occurrence.
-  Incomplete windows expire at their derived end. Completion-relative
-  intervals advance from a missed window's scheduled start by the configured
-  interval.
-- **Rationale**: This answers the multi-date recurrence case (for example,
-  weekend Saturday/Sunday) without relocating or migrating existing data.
-  Existing occurrence completion records can suppress the entire derived
-  window.
+  Incomplete occurrences remain open and overdue after their window and do
+  not expire automatically. Persist explicit skip state and skip actor in the
+  existing occurrence `data` JSON field. A task has only one unresolved
+  occurrence; fixed schedules resume at the first window after the action
+  date, while after-completion schedules use the completion/skip date. For
+  weekend-window after-completion rules, map the action date to the weekend
+  span with the smallest day-distance, anchor on its Saturday, add the
+  configured number of weeks, and select the following weekend on a tie.
+- **Rationale**: This preserves the clarified multi-date recurrence case
+  (for example, weekend Saturday/Sunday), keeps missed work actionable, and
+  gives users an explicit way to skip irrecoverable or outdated work without
+  creating a catch-up backlog or relocating/migrating existing data.
 - **Alternatives considered**: Treat each matching selector date as a
   distinct occurrence, which does not satisfy the clarified weekend example;
-  or introduce user-configurable duration/schema fields, which are not
-  specified and would expand the feature and migration surface.
+  automatically expire a missed occurrence, which conflicts with the desired
+  explicit user decision; or add schema columns, which are unnecessary while
+  the existing occurrence metadata field can persist skip state.
 - **Evidence**: Feature 003 clarifications, Feature 001 recurrence contract,
   `todo_system/recurrence.py`, and `todo_system/tasks_utils.py`.
 
@@ -96,10 +102,10 @@
 
 - **Decision**: Keep the deployed `/config/pyscript/` directory, but remove
   the `ha/pyscripts/` Python package as a runtime dependency. Preserve the
-  `handle_request` and eight named `todo_*` service contracts in the single
-  `ha/pyscript/todo_services.py` file. Migrate tests and deployment helpers
-  away from imports/copies of the old package before removing its source and
-  stale deployed modules.
+  `handle_request` and eight existing named `todo_*` service contracts, and
+  add `todo_skip_occurrence` in the single `ha/pyscript/todo_services.py`
+  file. Migrate tests and deployment helpers away from imports/copies of the
+  old package before removing its source and stale deployed modules.
 - **Rationale**: Pyscript autoloads top-level files in `/config/pyscript/`;
   importable modules and packages are separately loaded from
   `/config/pyscript/modules/`, and a package directory is recognized by its
@@ -124,8 +130,9 @@
 - The panel's `frontend/src/services/haConnector.ts` calls
   `pyscript.handle_request`; keep that service contract in the canonical
   entrypoint.
-- `ha/assistant_actions.yaml` calls the eight named `pyscript.todo_*`
-  services; keep each named service and its existing response contract.
+- `ha/assistant_actions.yaml` calls the eight existing named
+  `pyscript.todo_*` services; keep each named service and its existing
+  response contract, and add the skip service/tool.
 - `ha/pyscript/assistant_actions.py` currently registers those services and
   imports `pyscripts.assistant_actions`. Retire that separate service
   entrypoint after its decorators and interface behavior are migrated into
@@ -155,7 +162,8 @@
   stale `assistant_actions.py` top-level provider, deploy the merged
   `todo_services.py` and backend, remove only the obsolete
   `/config/pyscript/modules/pyscripts/` bundle, then reload Pyscript and
-  verify the panel plus all eight assistant services. This prevents two
+  verify the panel, all eight existing assistant services, and the new skip
+  service. This prevents two
   active providers from registering identical services. Rollback restores
   the prior service files/module bundle and reloads Pyscript. Neither forward
   deployment nor rollback changes database path or data.
@@ -173,4 +181,5 @@
   The repository's service contracts remain the source of truth for this
   project's service names, response handling, identity, and deployment paths.
 - No technical unknowns remain for planning. The user clarified that matching
-  recurrence dates in a recurrence period form one occurrence window.
+  recurrence dates in a recurrence period form one occurrence window; its
+  end does not expire the occurrence.

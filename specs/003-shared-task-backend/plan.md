@@ -14,15 +14,17 @@ and storage for the Home Assistant panel and assistant actions. Build on its
 existing task, user, recurrence, and search modules; add or extract reusable
 operations there rather than routing panel work through assistant-only
 services. Keep `ha/pyscript/todo_services.py` as the sole Pyscript service
-entrypoint for the panel's existing `pyscript.handle_request` contract and the
-eight named `pyscript.todo_*` services. Preserve each public contract and
-direct top-level service decorator; keep task-domain validation in
+entrypoint for the panel's existing `pyscript.handle_request` contract, the
+eight existing named `pyscript.todo_*` services, and the new
+`pyscript.todo_skip_occurrence` service. Preserve each existing public contract
+and direct top-level service decorator; keep task-domain validation in
 `todo_system`, with interface translation and assistant interaction
 safeguards in the corresponding service functions. Migrate tests and deploy
 references off the legacy `ha/pyscripts/` package, then retire its stale
 runtime copies only after compatibility checks. Complete shared assignment,
-recurrence-window, and completion semantics in the canonical backend, then
-prove parity through isolated databases and explicit database paths.
+non-expiring recurrence, completion, and explicit skip semantics in the
+canonical backend, then prove parity through isolated databases and explicit
+database paths.
 
 ## Technical Context
 
@@ -55,21 +57,24 @@ custom panel; local automated tests run without a live Home Assistant.
 backend/adapters plus TypeScript frontend).
 
 **Performance Goals**: Keep household operations synchronous and short.
-Persisted task changes and completion state must be visible on the next
-retrieval; no new service or external network call is introduced.
+Persisted task changes, completion, and skip state must be visible on the next
+retrieval. Add only the named assistant skip service required by the feature;
+no external network dependency is introduced.
 
 **Constraints**:
 
-- Keep `ha/pyscript/todo_services.py` and
-  the eight assistant service functions in it as the sole Pyscript service
-  entrypoint, using direct, top-level decorators and the `pyscript` domain.
+- Keep `ha/pyscript/todo_services.py` and the eight existing assistant service
+  functions plus the new `todo_skip_occurrence` function in it as the sole
+  Pyscript service entrypoint, using direct, top-level decorators and the
+  `pyscript` domain.
 - Do not deploy or import an assistant-specific `ha/pyscript/assistant_actions.py`
   entrypoint or require the `ha/pyscripts/` Python package at runtime. Move
   assistant validation/domain behavior into `todo_system`; keep only
   assistant-specific translation, response formatting, and interaction
   safeguards in the matching service functions in `todo_services.py`.
-- Preserve the panel dispatcher and all eight named assistant service
-  contracts. Do not replace assistant services with a generic action selector.
+- Preserve the panel dispatcher and all eight existing named assistant
+  service contracts, and add the named skip service. Do not replace assistant
+  services with a generic action selector.
 - Inventory and migrate all old package imports, deployment copies, tests,
   and documentation references before removing the `ha/pyscripts/` package
   or stale deployed copies. The backend package under
@@ -92,22 +97,23 @@ retrieval; no new service or external network call is introduced.
 - Test only with temporary databases; do not read or mutate production data.
 
 **Scale/Scope**: One household with 1–6 current Home Assistant members; eight
-existing assistant task capabilities, corresponding panel-callable shared
-operations, explicit assignment scope in the panel, supported schedule,
-completion, history, and search behavior, plus a read-only operational status
-action. Operational metrics are bounded and process-local; critical failures
-use the configured Home Assistant notification service. Later panel-only views
-remain out of scope.
+existing assistant task capabilities plus recurring-occurrence skip, shared
+operations callable from both interfaces, explicit assignment scope in the
+panel, supported schedule, completion, history, and search behavior, plus a
+read-only operational status action. Operational metrics are bounded and
+process-local; critical failures use the configured Home Assistant
+notification service. Later panel-only views remain out of scope.
 
 **Known gaps from source review**: The shared backend already provides task
 CRUD, due retrieval, history, member lookup, recurrence parsing, and bounded
 search, but assistant-facing validation/projection still lives in
 `ha/pyscripts/assistant_actions.py`. The panel's create form still accepts an
 opaque assignee and has no scope/member selector. Canonical recurrence
-expansion does not yet cover all validated calendar rules, window expiry, or
-all completion-relative behavior. Both service surfaces must enforce the same
-authenticated membership rule. Tests and deploy tooling currently import or
-copy the old package and need migration before removal. Do not repeat already
+expansion does not yet cover all validated calendar rules, overdue occurrence
+retention, explicit skip, or all completion-relative behavior. Both service
+surfaces must enforce the same authenticated membership rule. Tests and deploy
+tooling currently import or copy the old package and need migration before
+removal. Do not repeat already
 completed setup, transport, migration, or explicit panel caller-context work
 recorded in [Feature 001's plan](../001-household-chore-tracker/plan.md).
 
@@ -124,9 +130,10 @@ recorded in [Feature 001's plan](../001-household-chore-tracker/plan.md).
   database, or broad backend abstraction.
 - **Test-First & Automated QA — PASS**: Add focused backend and entrypoint
   regressions for parity, validation atomicity, identity, assignment,
-  recurrence windows, completion, readable history, operational status,
-  metrics, and notification behavior; retain frontend and e2e coverage for
-  the user-visible shared-task completion flow.
+  non-expiring recurrence windows, overdue completion, explicit skip and
+  recurrence anchoring, readable history, operational status, metrics, and
+  notification behavior; retain frontend and e2e coverage for completion and
+  skip.
 - **Observability & Monitoring — PASS**: Instrument both service surfaces
   with structured, identity-free operation logs and bounded
   request/error/latency/throughput metrics. Expose readiness and metrics
@@ -160,8 +167,9 @@ deployment configuration, not a new task-system service contract.
    assistant's `status/data/error` envelope.
 2. **One Pyscript entrypoint, two service surfaces**: Keep the panel's
    `pyscript.handle_request` contract in `ha/pyscript/todo_services.py` and
-   register each of the eight named assistant `todo_*` services as direct,
-   top-level `@service(supports_response="only")` functions in that same
+   register each of the eight existing named assistant `todo_*` services and
+   the new `todo_skip_occurrence` service as direct, top-level
+   `@service(supports_response="only")` functions in that same
    deployed file. Keep the `pyscript` domain and existing response contracts.
    Each function resolves authenticated identity and the configured database
    path, invokes shared operations, and translates results/errors. Assistant
@@ -180,11 +188,16 @@ deployment configuration, not a new task-system service contract.
    period by grouping that period's matching scheduled dates. Its inclusive
    boundaries are the earliest and latest matching dates; a period with one
    scheduled date has a one-day window, and a period with no matching date has
-   no occurrence. An incomplete window expires at its end. A later period
-   becomes eligible independently. For completion-relative intervals, advance
-   from the missed window's scheduled start by the configured interval.
-   Preserve inclusive `until`, skipped missing calendar dates/ordinals, and
-   legacy `interval_days` rules.
+   no occurrence. An incomplete window remains open and overdue after its end;
+   it never expires automatically, and only one unresolved occurrence exists
+   per task. Completion resolves it; explicit skip records the skipped state
+   and advances. Fixed rules resume at the first scheduled window strictly
+   after the action date. After-completion rules use the completion/skip local
+   date; weekend-window rules anchor on the Saturday of the weekend span
+   nearest the action date, with ties going forward, then add the configured
+   whole-week interval. Preserve inclusive `until`, skipped missing calendar
+   dates/ordinals, and legacy
+   `interval_days` rules.
 5. **Completion and history**: Treat an occurrence as one window-wide
    completion, persist the authenticated completing member, and preserve the
    first completion timestamp/actor on repeated or concurrent attempts.
@@ -206,8 +219,9 @@ deployment configuration, not a new task-system service contract.
    the database.
 7. **No consolidation migration**: Reuse the existing schema and migrations
    for assignment scope and completion actor. Derive recurrence windows from
-   the existing recurrence rule and scheduled dates; add no schema solely to
-   consolidate implementations.
+   the existing recurrence rule and scheduled dates; store skip state and
+   audit metadata in the existing occurrence `data` JSON field. Add no schema
+   solely to consolidate implementations or support skip.
 8. **Home Assistant-native observability**: Keep the existing
    `ha/pyscript/todo_services.py` as the only Pyscript service entrypoint and
    expose `get_operational_status` as a read-only action of the existing
@@ -261,7 +275,7 @@ frontend/src/
 
 ha/
 ├── pyscript/
-│   └── todo_services.py          # panel dispatcher + eight assistant services
+│   └── todo_services.py          # panel dispatcher + nine assistant services
 └── horacio_tailored_components/todo_system_backend/todo_system/
     ├── config.py
     ├── recurrence.py
@@ -297,7 +311,7 @@ than assistant-specific actions.
    implementations, configured database resolution, and deploy/rollback
    steps. Current source inventory: the frontend connector calls only
    `pyscript.handle_request`; `ha/assistant_actions.yaml` calls the eight
-   named `pyscript.todo_*` services; current assistant service decorators
+   existing named `pyscript.todo_*` services; current assistant service decorators
    are in `ha/pyscript/assistant_actions.py`, which imports
    `pyscripts.assistant_actions`; that module imports the legacy
    `pyscripts.todo_services`; deployment copies that module bundle to
@@ -305,10 +319,12 @@ than assistant-specific actions.
    import `ha.pyscripts.assistant_actions`, `todo_services`, `todo_db`, and
    `recurrence`. Migrate those callers to `todo_system` or the canonical
    service file/test harness before package removal. Preserve the eight
-   service names, panel contract, assistant YAML scripts, configured database,
+   existing service names and add `todo_skip_occurrence`; preserve the panel
+   contract, assistant YAML scripts, configured database,
    and canonical backend deploy path.
-2. **Shared operation parity**: Map each of the eight assistant capabilities
-   to callable canonical operations. Move domain validation, search filters,
+2. **Shared operation parity**: Map each of the eight existing assistant
+   capabilities and the new skip capability to callable canonical operations.
+   Move domain validation, search filters,
    assignment resolution, schedule behavior, and persistence into/reuse the
    shared backend; keep wrappers to platform identity, translation, and
    assistant interaction safeguards.
@@ -319,9 +335,10 @@ than assistant-specific actions.
 4. **Scheduling and completion**: Complete canonical recurrence expansion
    for daily, weekly, monthly, custom interval, and legacy rules. Apply
    recurrence-period occurrence windows, inclusive `until`, missing-date
-   skips, expiry and independent advancement for all recurrence modes.
-   Validate inclusive due intervals, window-wide completion, preserved
-   first completion, authenticated actor, and readable history.
+   skips, overdue occurrences, explicit skip and advancement for all
+   recurrence modes. Validate inclusive due intervals, window-wide
+   completion, completion-relative and weekend anchoring, preserved first
+   completion, authenticated actors, and readable history.
 5. **Assignment and panel**: Add current-member lookup and readable selection
    to task creation/update; expose individual, shared, and unassigned scope.
    Ensure shared tasks are clearly labeled and Due Today filters by
@@ -366,8 +383,9 @@ than assistant-specific actions.
 All gates continue to pass, with the feature-scoped observability work and
 tests now included. Contracts preserve both public service surfaces;
 reusable operations remain independent of assistant request/response formats.
-The data model requires no new persistent schema, and completion-window state
-is derived using the existing task schedule and occurrence records. Identity
+The data model requires no new persistent schema; recurrence windows are
+derived from the task schedule, and skip state uses existing occurrence
+metadata. Identity
 is sourced from trusted HA context; user-facing projections omit internal
 IDs. Operational status uses the existing panel dispatcher, bounded
 process-local metrics, and the deployment's configured Home Assistant
@@ -377,7 +395,7 @@ required.
 
 ## Complexity Tracking
 
-No constitution violations. No additional Pyscript service, database,
-migration, package boundary, or external observability dependency is
-introduced. The existing panel dispatcher gains one read-only operational
-status action.
+No constitution violations. No additional database, schema migration,
+package boundary, or external observability dependency is introduced. The
+existing panel dispatcher gains skip and read-only operational-status
+actions; the canonical entrypoint adds the named assistant skip service.

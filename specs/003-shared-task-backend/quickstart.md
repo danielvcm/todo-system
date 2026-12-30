@@ -47,8 +47,9 @@ npm run test:e2e -- --grep "due|task"
 Expected outcomes: paired valid requests through the panel and assistant
 produce equivalent persisted domain state; invalid requests produce explicit
 errors without partial writes; no identity or database-path test falls back to
-an unconfigured default. Verify all eight assistant service decorators and
-`handle_request` are in `ha/pyscript/todo_services.py`, and that runtime code
+an unconfigured default. Verify the eight existing assistant service
+decorators, the `todo_skip_occurrence` decorator, and `handle_request` are in
+`ha/pyscript/todo_services.py`, and that runtime code
 and test fixtures no longer import `ha.pyscripts.*` or
 `pyscripts.assistant_actions`.
 
@@ -62,8 +63,10 @@ results, not adapter-specific envelopes; assert invalid mutations leave all
 persisted state unchanged. The required case groups are:
 
 - Assignment: AS-01 through AS-06.
-- Schedule: SCH-01 through SCH-13.
+- Schedule: SCH-01 through SCH-08 and SCH-14–SCH-15 (valid); SCH-09 through
+  SCH-13 (invalid).
 - Completion: CMP-01 through CMP-04.
+- Skip: SKIP-01 through SKIP-08 (valid); SKIP-09 through SKIP-11 (invalid).
 - Update: UPD-01 through UPD-04.
 - Deletion: DEL-01 through DEL-02.
 - Search/list: SRCH-01 through SRCH-04.
@@ -72,8 +75,9 @@ persisted state unchanged. The required case groups are:
   history responses.
 
 The matrix deliberately includes readable history attribution for both
-current and legacy records, complete recurrence coverage, first-write-wins
-completion, and explicit failures. Do not report SC-002 complete based only
+current and legacy records, complete recurrence coverage, explicit skip
+progression, first-write-wins completion, and explicit failures. Do not report
+SC-002 complete based only
 on task-to-requirement mapping; every case ID must have an executed assertion.
 
 ## Cross-interface acceptance scenarios
@@ -103,21 +107,31 @@ through the panel action dispatcher.
    daily/weekly/monthly/custom interval recurrence, inclusive `until`, and
    skipped missing dates/ordinals. Invalid or conflicting schedules must not
    write or partially update a task.
-5. **Recurrence windows**: verify a weekly weekend schedule is eligible on
-   both Saturday and Sunday as one occurrence window. Completing on Saturday
-   closes Sunday too. If left incomplete, the window expires after Sunday and
-   the next period becomes eligible without a completion write. Repeat for
-   completion-relative intervals, verifying the next start advances from the
-   missed scheduled window start by the configured interval.
-6. **Completion and history**: complete an eligible task through either
+5. **Recurrence windows and overdue work**: verify a weekly weekend schedule
+   is eligible on both Saturday and Sunday as one occurrence window.
+   Completing on Saturday closes Sunday too. If left incomplete, the same
+   occurrence remains open and visible as overdue after Sunday; later windows
+   do not replace it or create concurrent unresolved occurrences.
+6. **Skip and recurrence progression**: skip a windowed occurrence while its
+   window is active and also skip overdue windowed and unwindowed recurring
+   occurrences through both interfaces. Verify fixed schedules
+   skip all backlog and resume at the first scheduled window after the skip
+   date. For after-completion schedules, verify a skip date acts as the
+   completion date. For an every-two-weekends rule whose previous window was
+   the 5th/6th, Thursday the 10th must produce the 26th, Monday the 7th must
+   produce the 19th, and an equidistant date must choose the following
+   weekend. Invalid skip attempts must leave persisted state unchanged.
+   Also verify a final occurrence remains actionable after `until`; skipping
+   it returns no next occurrence.
+7. **Completion and history**: complete an eligible or overdue task through either
    interface and retrieve it through the other. Verify the authenticated
    readable completer is shown, repeated/concurrent completion preserves the
    first actor/timestamp and reports already-completed, and legacy history
    with no actor remains readable as unknown.
-7. **Database path**: set the canonical backend path to a temporary file and
+8. **Database path**: set the canonical backend path to a temporary file and
    ensure every panel/assistant storage operation uses that exact resolved
    path. The tests must not read, create, or modify the production database.
-8. **Direct panel operations**: invoke each reusable operation supported by
+9. **Direct panel operations**: invoke each reusable operation supported by
    the panel directly through its adapter and assert the assistant-only
    confirmation/response path is not called.
 
@@ -183,7 +197,8 @@ identify:
   after compatibility tests pass, disable the stale assistant entrypoint,
   deploy the merged entrypoint/backend, and remove only the obsolete
   `/config/pyscript/modules/pyscripts/` package before reloading Pyscript.
-  Then verify the panel and all eight assistant services and confirm imports
+  Then verify the panel, all eight existing assistant services, and
+  `todo_skip_occurrence`; confirm imports
   no longer target the removed package. Never leave two providers active for
   identical service names.
 - That neither forward deployment nor rollback moves, copies, recreates, or

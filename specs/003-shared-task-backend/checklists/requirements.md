@@ -27,6 +27,7 @@
 
 - [x] All functional requirements have clear acceptance criteria
 - [x] Cross-interface valid and invalid cases have a finite, enumerated test denominator
+- [x] Recurring windows remain open when missed, with explicit skip and recurrence-specific advancement tested through both interfaces
 - [x] User scenarios cover primary flows
 - [x] A two-member panel journey verifies shared-task completion and readable attribution
 - [x] Feature meets measurable outcomes defined in Success Criteria

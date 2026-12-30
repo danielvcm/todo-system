@@ -9,7 +9,7 @@ domain meaning and derived behavior; it does not propose a database migration.
   recurrence, persistence, and domain errors.
 - The deployed `ha/pyscript/todo_services.py` file is the sole Pyscript
   service entrypoint. It retains the panel dispatcher and directly registers
-  the eight named assistant services.
+  the eight existing named assistant services plus `todo_skip_occurrence`.
 - Service functions in that file resolve trusted Home Assistant identity and
   the canonical database path, then translate inputs/results for their
   specific interface. Assistant confirmation and response formatting remain
@@ -73,12 +73,24 @@ Rules remain JSON stored in the existing recurrence column.
 - Supported patterns: daily, ISO-weekday weekly, monthly by day,
   monthly by weekday/ordinal, and custom N-day/week/month intervals.
 - `until`, when present, is an inclusive final scheduled date.
+- `until` stops generation of new occurrences after the cutoff; it does not
+  expire an unresolved final occurrence. That occurrence remains overdue and
+  actionable after the cutoff, but resolving it produces no occurrence beyond
+  `until`.
 - Missing calendar days and weekday ordinals are skipped rather than clamped.
 - Existing `interval_days` records remain fixed-interval compatible.
-- `after_completion` applies only to supported custom intervals and uses the
-  household-local date of completion for a completed occurrence. For an
-  expired incomplete occurrence, the next window anchor advances from the
-  missed scheduled window start by the configured interval.
+- `after_completion` applies to supported interval recurrences, including
+  daily intervals and weekly Saturday/Sunday windows. It uses the Home
+  Assistant-local date of completion or skip as its anchor. Daily intervals
+  advance from that date by the configured number of days. A Saturday/Sunday
+  window recurrence maps the action date to the weekend with the smallest
+  distance to its Saturday-Sunday span, anchors on its Saturday, and advances
+  by the configured number of weeks; equal-distance ties choose the following
+  weekend.
+- Weekend-window after-completion rules include an every-two-weekends
+  schedule. If the prior window was the 5th/6th, an action on Thursday the
+  10th anchors to the following weekend and produces the 26th; an action on
+  Monday the 7th anchors to the preceding weekend and produces the 19th.
 
 ## Occurrence
 
@@ -89,6 +101,7 @@ Rules remain JSON stored in the existing recurrence column.
 | `due_date` | `occurrences.due_date` | Scheduled occurrence/window anchor date |
 | `completed_at` | `occurrences.completed_at` | Completion timestamp, nullable while open |
 | `completed_by_ha_user_id` | `occurrences.completed_by_ha_user_id` | Internal authenticated completer; null for legacy records |
+| `data` | `occurrences.data` | Existing JSON metadata; additive `state: "skipped"`, `skipped_at`, and internal `skipped_by_ha_user_id` keys record skip state without adding columns |
 
 **Derived recurrence window**
 
@@ -99,8 +112,17 @@ Rules remain JSON stored in the existing recurrence column.
   matching date produces no occurrence.
 - Every date within the derived inclusive window makes the same incomplete
   occurrence eligible. Completing on one eligible date closes the entire
-  window. If not completed, the window expires at its end and a subsequent
-  scheduled period becomes eligible independently.
+  window. If not completed, the occurrence remains open and overdue after the
+  window ends; it does not expire or get replaced by a later scheduled date.
+- A task has at most one unresolved recurrence occurrence. Later matching
+  dates do not accumulate as concurrent occurrences while it remains open.
+- Explicitly skipping an unresolved recurring occurrence records skipped
+  state and the authenticated actor in the existing `occurrences.data` JSON
+  metadata, preserving any unrelated metadata. The occurrence no longer
+  appears as due. A fixed recurrence
+  resumes at the first scheduled window strictly after the local action date,
+  skipping schedule backlog. An after-completion recurrence uses the local
+  skip date as its completion date.
 - For one-time due intervals, completion on any date closes the full
   inclusive interval.
 - Repeated/concurrent completion preserves the first timestamp and actor and
@@ -111,12 +133,13 @@ Rules remain JSON stored in the existing recurrence column.
 ## Relationships and state transitions
 
 - One household member may be assigned to many individual tasks.
-- A task may have many persisted completion records, with at most one record
-  per task and scheduled date under the existing uniqueness constraint.
-- An occurrence moves from **open/eligible** to **completed** or, for
-  recurrence, **expired**. Expiration is derived from the recurrence period
-  and does not require a write or deletion. The next recurrence period can
-  become eligible without completing the expired period.
+- A task may have many persisted occurrence records, including completion and
+  skip records, with at most one record per task and scheduled date under the
+  existing uniqueness constraint.
+- A recurring occurrence moves from **open/eligible** (and may become
+  **overdue** after its window) to **completed** or **skipped**. Window end
+  alone never changes its state. Completion or skip resolves the one open
+  occurrence and permits the next schedule occurrence to become eligible.
 - Household due retrieval returns an individual task only to its assignee, a
   shared task once to every current member, and no unassigned tasks.
   Household-management search/list/history remain independent of assignment
@@ -125,5 +148,6 @@ Rules remain JSON stored in the existing recurrence column.
 ## Persistence and migration
 
 No schema change is planned. Reuse existing migrations for assignment scope
-and completion actor. Do not move, recreate, inspect, or migrate the configured
-production database as part of this feature.
+and completion actor, and the existing occurrence `data` JSON field for skip
+metadata. Do not move, recreate, inspect, or migrate the configured production
+database as part of this feature.

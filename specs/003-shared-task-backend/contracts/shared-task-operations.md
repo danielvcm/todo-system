@@ -12,16 +12,17 @@ request/response formats.
   rules, persistence, and domain errors in the canonical
   `todo_system` package.
 - The deployed `ha/pyscript/todo_services.py` is the only Pyscript service
-  entrypoint for this feature. It houses the panel dispatcher and all eight
-  assistant-facing services as separate top-level service functions.
+  entrypoint for this feature. It houses the panel dispatcher, all eight
+  existing assistant-facing services, and the new `todo_skip_occurrence`
+  service as separate top-level service functions.
 - Operations accept explicit domain arguments and a resolved `db_path`;
   adapters must pass the resolved `todo_system.config.DB_PATH` explicitly.
 - Each user-facing adapter obtains the actor from injected Home Assistant
   `context.user_id`, resolves current household membership, and passes the
   resolved actor as trusted internal context. Never trust identity in request
   parameters.
-- Do not expose raw HA IDs in member, task, due-list, search, completion, or
-  history results.
+- Do not expose raw HA IDs in member, task, due-list, search, completion, skip,
+  or history results.
 - Shared operations return domain results/errors. Adapters translate them to
   their established public contract.
 - All operations except initialization/synchronization require an authenticated
@@ -34,8 +35,9 @@ request/response formats.
 | Current member lookup | Return readable current members | `list_users` | `todo_list_household_members` |
 | Task search/list | Apply shared filters, ranking, bounds, readable assignments | `search_tasks` and `list_tasks` as panel actions | `todo_search_tasks` |
 | Task creation | Validate title, scope, member, and complete schedule atomically | `create_task` | `todo_create_task` |
-| Due retrieval | Expand date/window/recurrence, suppress completed/expired windows, filter personal visibility | `list_due` | `todo_get_due_tasks` |
+| Due retrieval | Expand date/window/recurrence, retain unresolved overdue occurrences, filter personal visibility | `list_due` | `todo_get_due_tasks` |
 | Occurrence completion | Validate eligibility; persist actor; preserve first completion | `complete_occurrence` | `todo_complete_task` |
+| Occurrence skip | Validate an unresolved recurring occurrence; persist skipped state and actor; advance by recurrence mode | `skip_occurrence` | `todo_skip_occurrence` |
 | Task update | Validate resulting assignment/schedule before atomic partial update | `update_task` | `todo_update_task` |
 | Task deletion | Delete selected task and dependent history according to existing behavior | `delete_task` | `todo_delete_task` plus assistant confirmation |
 | Completion history | Return bounded completed history with readable actor | `get_task_history` | `todo_get_task_history` |
@@ -57,14 +59,15 @@ This is the source baseline recorded before runtime changes:
   `create_user`, which the dispatcher does not handle. The planned shared
   `search_tasks` and `get_operational_status` actions are not currently
   dispatched.
-- **Assistant**: `ha/assistant_actions.yaml` invokes these eight
+- **Assistant**: `ha/assistant_actions.yaml` invokes the eight existing
   response-only Pyscript services: `todo_list_household_members` (no fields),
   `todo_search_tasks` (query, assignee username, schedule status, reference
   date, include-completed flag), `todo_create_task` (task details, assignment,
   date/window, recurrence), `todo_get_due_tasks` (date), `todo_complete_task`
   (task ID and optional due date), `todo_update_task` (task ID and optional
   task/assignment/schedule/recurrence fields), `todo_delete_task` (task ID and
-  confirmation), and `todo_get_task_history` (task ID, limit, offset). The
+  confirmation), and `todo_get_task_history` (task ID, limit, offset). Add
+  `todo_skip_occurrence` with task ID and occurrence due date. The
   current direct decorators are in `ha/pyscript/assistant_actions.py`; helper
   results use `{status: "ok", data: ...}` or
   `{status: "error", error: ...}`. The wrappers currently do not accept
@@ -97,7 +100,8 @@ This is the source baseline recorded before runtime changes:
   script definitions. After compatibility checks, deploy the merged canonical
   entrypoint/backend, disable the stale provider before reload, remove only the
   obsolete module bundle, reload Pyscript/scripts, and verify the panel plus
-  all eight assistant services. If verification fails, restore the saved
+  all eight existing assistant services and the skip service. If verification
+  fails, restore the saved
   service files, module bundle, and script definitions, then reload. Neither
   deployment nor rollback may move, copy, recreate, migrate, or change the
   configured database.
@@ -110,7 +114,8 @@ This is the source baseline recorded before runtime changes:
 - **Supported actions**: Preserve current public actions (`list_due`,
   `create_task`, `update_task`, `delete_task`, `complete_occurrence`,
   `get_task_history`, `list_users`, and `list_tasks`) and expose the shared
-  search operation through this panel adapter. Also expose the read-only
+  search operation and `skip_occurrence` through this panel adapter. Also
+  expose the read-only
   `get_operational_status` action for readiness and bounded operational
   metrics; it is an action on this existing service, not a new Pyscript
   service.
@@ -133,7 +138,8 @@ This is the source baseline recorded before runtime changes:
   subsequent readiness check fails; do not include the path or raw exception
   details.
 - **Metric labels and fields**: Use only fixed labels of the form
-  `panel:<supported panel action>`, `assistant:<one of the eight named service
+  `panel:<supported panel action>`,
+  `assistant:<one of the nine named service
   functions>`, or `panel:invalid_action`. For each label, report
   `request_count`, `error_count`, `error_rate`
   (`error_count / request_count`, or zero when there were no requests),
@@ -168,11 +174,12 @@ This is the source baseline recorded before runtime changes:
 
 ## Assistant service contract
 
-- Keep the eight top-level services registered with direct
+- Keep the eight existing top-level services registered with direct
   `@service(supports_response="only")` decorators in
-  `ha/pyscript/todo_services.py`, alongside the existing panel
-  `handle_request` service. The domain remains `pyscript`; service names are
-  the decorated function names.
+  `ha/pyscript/todo_services.py`, and add `todo_skip_occurrence` as a ninth
+  direct decorated service alongside the existing panel `handle_request`
+  service. The domain remains `pyscript`; service names are the decorated
+  function names.
 - Do not use a separate `ha/pyscript/assistant_actions.py` service entrypoint
   or import `pyscripts.assistant_actions`. Keep task validation and
   domain-level result decisions in `todo_system`; the corresponding named
@@ -181,8 +188,10 @@ This is the source baseline recorded before runtime changes:
 - Do not route assistant calls through the panel's generic
   `handle_request(action, params)` dispatcher, and do not replace the named
   assistant services with an action-selector service.
-- Preserve the eight assistant script names and input/output behavior in
-  `specs/002-assistant-task-actions/contracts/assistant-actions.md`.
+- Preserve the eight existing assistant script names and input/output
+  behavior in `specs/002-assistant-task-actions/contracts/assistant-actions.md`.
+  Add an assistant-facing skip tool/service contract for
+  `todo_skip_occurrence` without changing those existing contracts.
 - The assistant adapter may retain exact-username interpretation,
   confirmation safeguards (notably deletion), and assistant-readable
   `status/data/error` formatting. Domain validation and task decisions belong
@@ -192,6 +201,25 @@ This is the source baseline recorded before runtime changes:
 - Preserve deployment locations: service entrypoint under
   `/config/pyscript/` and backend under
   `/config/horacio_tailored_components/todo_system_backend/todo_system/`.
+
+### Skip service contract
+
+- **Service**: `pyscript.todo_skip_occurrence`, registered as a direct
+  top-level response-only service in `ha/pyscript/todo_services.py`.
+- **Inputs**: `task_id` and the scheduled occurrence `due_date`. The action
+  date comes from the authenticated Home Assistant-local date, not a caller
+  parameter.
+- **Authorization**: Resolve the actor from injected Home Assistant context
+  and confirm current membership. Never trust an identity in service inputs.
+- **Behavior**: Skip only a due, unresolved recurring occurrence whose window
+  has started or which is overdue; persist the
+  skip state and actor, return an explicit success outcome with the skipped
+  scheduled date and next scheduled date (or none when the recurrence has
+  ended), and hide the resolved occurrence from due retrieval. The panel
+  action has the same domain behavior.
+- **Errors**: Non-recurring, future, unknown, completed, or already-skipped
+  occurrences return explicit errors without mutation. Results contain no
+  raw Home Assistant IDs.
 
 ## Assignment and occurrence invariants
 
@@ -210,12 +238,21 @@ This is the source baseline recorded before runtime changes:
 - Due intervals are inclusive and one completion closes the interval.
 - Generated recurrence dates are grouped by recurrence period into a window
   bounded by the earliest/latest matching dates in the period, inclusive. A
-  single matching date is a one-day window. An incomplete window expires at
-  its end; the next scheduled window becomes eligible independently.
-- Completion-relative expired windows advance from the missed window's
-  scheduled start by the configured interval. Existing recurrence rule forms,
-  inclusive `until`, missing-date skips, and legacy `interval_days` behavior
-  remain supported.
+  single matching date is a one-day window. An incomplete occurrence remains
+  open and overdue after its window ends; later schedule dates do not replace
+  it or create concurrent unresolved occurrences.
+- Explicit skip resolves an unresolved recurring occurrence, whether its
+  window is active or overdue, and persists the authenticated actor in the
+  existing occurrence `data` JSON metadata. A
+  fixed recurrence resumes at the first scheduled
+  window strictly after the local action date, skipping backlog. An
+  after-completion recurrence uses the local completion or skip date as its
+  anchor. Weekend-window intervals anchor on the Saturday of the weekend span
+  with the smallest day-distance from the action date; equal-distance ties go
+  to the following weekend, then the configured number of weeks is added.
+- Existing recurrence rule forms, inclusive `until`, missing-date skips, and
+  legacy `interval_days` behavior remain supported. Skip is invalid for
+  non-recurring, completed, already-skipped, or unknown occurrences.
 - Repeated or concurrent completion reports already completed and preserves
   the original timestamp and actor.
 - Completion history and task results return readable names and never raw HA
