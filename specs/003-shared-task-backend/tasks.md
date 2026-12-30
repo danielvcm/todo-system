@@ -1,0 +1,200 @@
+# Tasks: Shared Task Backend
+
+**Input**: Design documents from `/specs/003-shared-task-backend/`
+
+**Prerequisites**: `plan.md`, `spec.md`, `data-model.md`, `contracts/shared-task-operations.md`, and `quickstart.md`
+
+**Tests**: Required by the project constitution and FR-016. Add focused automated tests against temporary databases; never use production data. Cross-interface tests use the complete, enumerated case matrix in `spec.md`.
+
+## Phase 1: Setup
+
+**Purpose**: Establish the compatibility and caller inventory before changing runtime code.
+
+- [ ] T001 Record the panel and assistant service names, payload/result contracts, current operation callers, legacy imports, deploy steps, configured notification target, and rollback requirements in `specs/003-shared-task-backend/contracts/shared-task-operations.md`, checking `ha/pyscript/todo_services.py`, `ha/pyscript/assistant_actions.py`, `ha/pyscripts/`, `ha/assistant_actions.yaml`, `scripts/deploy_assistant_actions.sh`, and `scripts/deploy_todo_services.sh`.
+
+## Phase 2: Foundational
+
+**Purpose**: Prepare isolated service-level test infrastructure that all user stories rely on.
+
+- [ ] T002 Add or adapt a canonical-entrypoint test fixture with injected Home Assistant caller context, mocked notification delivery, and an explicitly configured temporary SQLite path in `tests/unit/test_pyscript_entrypoint.py`.
+
+**Checkpoint**: Service-level tests can exercise the canonical adapter without contacting Home Assistant or opening the configured production database.
+
+## Phase 3: User Story 1 - Consistent Task Management Across Interfaces (Priority: P1)
+
+**Goal**: Make equivalent panel and assistant task operations share validation, persistence, and outcomes.
+
+**Independent Test**: With two current members and a temporary database, create or update equivalent tasks through each service surface, read each through the other, and verify equivalent persisted fields and atomic rejection of invalid requests.
+
+### Tests for User Story 1
+
+- [ ] T003 [P] [US1] Add paired integration cases for every applicable assignment, schedule, completion, update, deletion, search/list, history, and PRIV-01 case ID in the `spec.md` cross-interface test matrix; compare normalized outcomes and verify rejected mutations leave data unchanged in `tests/integration/test_assistant_actions.py`.
+- [ ] T004 [P] [US1] Add canonical-entrypoint tests for `pyscript.handle_request`, all eight named assistant services, direct panel invocation of every reusable operation, missing/non-member callers, forged request identities, raw-ID redaction across member/task/due/search/list/completion/history results, and explicit errors in `tests/unit/test_pyscript_entrypoint.py`.
+
+### Implementation for User Story 1
+
+- [ ] T005 [US1] Implement or extract shared create/update validation, schedule validation, and persistence operations with explicit database-path parameters in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py`.
+- [ ] T006 [US1] Consolidate the panel dispatcher and all eight direct top-level assistant service functions into `ha/pyscript/todo_services.py`, preserving their service names and response contracts while resolving callers only from injected context and passing the resolved `todo_system.config.DB_PATH` explicitly to storage helpers.
+- [ ] T007 [US1] Ensure adapter errors preserve invalid/unauthorized outcomes and translate shared domain results without successful-empty fallbacks in `ha/pyscript/todo_services.py`.
+
+**Checkpoint**: Both interfaces can create, update, and retrieve the same tasks, and invalid requests fail without partial writes.
+
+## Phase 4: User Story 2 - Clear and Consistent Assignment (Priority: P1)
+
+**Goal**: Support individual, shared, and unassigned tasks with readable assignment controls and correct personal due visibility.
+
+**Independent Test**: With two current household members, create all three assignment scopes in the panel and verify readable labels and each member's due results through both interfaces.
+
+### Tests for User Story 2
+
+- [ ] T008 [P] [US2] Add backend and cross-interface cases for member-name resolution, shared scope applying to every current member with all readable names in `assignee_usernames`, individual visibility, shared visibility exactly once per member, unassigned omission, and invalid assignment cases AS-01 through AS-06 in `tests/integration/test_assistant_actions.py`.
+- [ ] T009 [P] [US2] Add panel tests for current-member selection, all three assignment scopes, readable assignment labels, and shared-task presentation in `frontend/src/pages/CreateTask.test.tsx`, `frontend/src/components/DueList.test.tsx`, and `frontend/src/components/OccurrenceRow.test.tsx`.
+
+### Implementation for User Story 2
+
+- [ ] T010 [US2] Implement current-member name resolution, individual/shared/unassigned persistence, and scope-aware personal due filtering in `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`.
+- [ ] T011 [US2] Update the task-creation form and Home Assistant connector to load current members, select an assignee by readable name, and submit individual/shared/unassigned scope in `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts`.
+- [ ] T012 [US2] Display assignment scope and clearly label shared tasks in due/task results in `frontend/src/pages/DueToday.tsx`, `frontend/src/components/DueList.tsx`, and `frontend/src/components/OccurrenceRow.tsx`.
+
+**Checkpoint**: Individual work is visible only to its assignee, shared work appears once for each current member, and unassigned work remains manageable but is omitted from personal due lists.
+
+## Phase 5: User Story 3 - Matching Scheduling and Completion (Priority: P1)
+
+**Goal**: Make due windows, recurrence progression, completion attribution, and history consistent across both interfaces.
+
+**Independent Test**: Against a temporary database, test single dates, inclusive intervals, every supported recurrence pattern, window expiry/advancement, repeated completion, and readable history via both service surfaces.
+
+### Tests for User Story 3
+
+- [ ] T013 [P] [US3] Add a panel end-to-end journey with two household-member contexts: create individual/shared/unassigned tasks, verify the individual task is visible only to its assignee, unassigned is omitted from personal due lists, both members identify each scope and see the shared task exactly once, then complete it through the panel and verify it closes for both with readable actor attribution in `tests/e2e/due-today.spec.ts`.
+- [ ] T014 [P] [US3] Add recurrence tests covering at least five successive eligible dates per supported recurrence pattern, inclusive windows and `until`, skipped calendar dates/ordinals, empty periods, and expiry/advancement for fixed and completion-relative rules in `tests/unit/test_recurrence.py`.
+- [ ] T015 [P] [US3] Add completion and history tests for interval-wide closure, authenticated actor attribution, repeated/concurrent completion preserving the first record, legacy unknown actors, raw-ID redaction, and cross-interface retrieval in `tests/unit/test_complete_occurrence.py` and `tests/integration/test_assistant_actions.py`.
+
+### Implementation for User Story 3
+
+- [ ] T016 [US3] Implement recurrence-period grouping into inclusive occurrence windows, missing-date skips, inclusive end-date handling, and independent next-window eligibility after expiry for all supported rules in `ha/horacio_tailored_components/todo_system_backend/todo_system/recurrence.py`.
+- [ ] T017 [US3] Update due retrieval to treat a recurrence window and a one-time due interval as one completion-eligible occurrence, expire missed windows, and advance expired completion-relative windows from the scheduled window start in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`.
+- [ ] T018 [US3] Make occurrence completion preserve the first timestamp and authenticated actor on repeat/race, and project history actors to readable member names or unknown for legacy records in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py`.
+- [ ] T019 [US3] Verify every storage call made by both service surfaces receives the resolved canonical database path, and add regression coverage using only temporary paths in `ha/pyscript/todo_services.py` and `tests/unit/test_pyscript_entrypoint.py`.
+
+**Checkpoint**: Either interface observes the same eligible occurrence, completion state, first completer, and readable history; missed recurrence windows do not block later periods.
+
+## Phase 6: User Story 4 - Reusable Operations and Safe Evolution (Priority: P2)
+
+**Goal**: Ensure all current capabilities use reusable domain operations and retire duplicate runtime modules only after compatibility and rollback are verified.
+
+**Independent Test**: Confirm every assistant capability maps to a reusable backend operation callable directly from the panel adapter without assistant-only logic; verify deployment and rollback preserve the service contracts and database location.
+
+### Tests for User Story 4
+
+- [ ] T020 [P] [US4] Add tests proving member lookup, search/list, create, due retrieval, completion, update, deletion, and history invoke reusable operations directly from the panel adapter and preserve explicit results/errors in `tests/unit/test_pyscript_entrypoint.py` and `tests/integration/test_assistant_actions.py`.
+- [ ] T021 [P] [US4] Update deployment assertions to require the single canonical service entrypoint/backend and reject legacy package copies or database-path changes in `tests/unit/test_assistant_actions.py`.
+
+### Implementation for User Story 4
+
+- [ ] T022 [US4] Implement or complete reusable search/list, deletion, and history operations, including existing filters and bounded results, in `ha/horacio_tailored_components/todo_system_backend/todo_system/search_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`.
+- [ ] T023 [US4] Update `scripts/deploy_assistant_actions.sh` to deploy `ha/pyscript/todo_services.py`, the canonical backend, and existing assistant script definitions without deploying `ha/pyscript/assistant_actions.py` or copying `ha/pyscripts/`; include a staged backup, duplicate-provider disable/removal, verification, and rollback sequence that never changes the database.
+- [ ] T024 [US4] Migrate test imports and patches from `ha.pyscripts.*` to `todo_system` or the canonical service harness in `tests/unit/test_assistant_actions.py`, `tests/integration/test_assistant_actions.py`, `tests/unit/test_users.py`, and `tests/unit/test_tasks_crud.py`.
+- [ ] T025 [US4] After migrated callers and the panel plus all eight assistant service compatibility tests pass, remove the duplicate `ha/pyscript/assistant_actions.py` entrypoint and the obsolete source package `ha/pyscripts/`.
+- [ ] T026 [US4] Update `README.md`, `docs/deployment.md`, and `specs/002-assistant-task-actions/quickstart.md` to document the sole Pyscript entrypoint, canonical backend and configured database path, staged cleanup, service verification, and rollback; mark the superseded architecture in `specs/002-assistant-task-actions/plan.md` while retaining its historical task record.
+
+**Checkpoint**: The canonical service file provides the complete public surface, all tests/deploy references use the shared backend, and the legacy package can be retired with rollback available.
+
+## Phase 7: User Story 5 - Operational Visibility (Priority: P2)
+
+**Goal**: Expose safe service readiness and bounded metrics, emit structured identity-free logs, and alert on critical failures using Home Assistant-native mechanisms.
+
+**Independent Test**: With a temporary database and mocked notification service, verify the status action fails closed when membership cannot be checked, returns readiness/metrics only after member verification, and handles redaction, critical alerts, and notification-delivery failures explicitly.
+
+### Tests for User Story 5
+
+- [ ] T027 [P] [US5] Add tests for `get_operational_status` readiness against the explicit temporary database path, fail-closed membership verification with missing-database non-creation and no status payload, fixed per-surface operation labels, trailing-five-minute request/error counts and rate, mean/max latency and requests-per-minute formulas, identity-free structured logs, critical versus expected-error alerting, five-minute per-category alert deduplication, and notification-delivery failure preserving the original error in `tests/unit/test_pyscript_entrypoint.py`.
+
+### Implementation for User Story 5
+
+- [ ] T028 [US5] Add the authenticated read-only `get_operational_status` action to the existing dispatcher, and instrument panel and assistant operations with bounded process-local metrics, structured identity-free logs, and critical-failure notifications through the configured Home Assistant notification service in `ha/pyscript/todo_services.py`.
+- [ ] T029 [P] [US5] Document the status action, metric window/reset behavior, redaction rules, critical-alert behavior, and notification-service deployment prerequisite in `specs/003-shared-task-backend/contracts/shared-task-operations.md` and `specs/003-shared-task-backend/quickstart.md`.
+
+**Checkpoint**: Readiness is checked without creating or modifying a database; status and logs reveal no household data; critical failures alert, while expected validation/authorization errors do not.
+
+## Phase 8: Polish & Cross-Cutting Concerns
+
+**Purpose**: Run focused verification after all story changes.
+
+- [ ] T030 Run the focused backend, entrypoint, integration, and panel test suites plus the two-member shared-task Playwright journey and deployment validation documented in `specs/003-shared-task-backend/quickstart.md`; confirm every case ID in the `spec.md` cross-interface matrix passes, tests use temporary databases, operational status/alerting checks pass, and no legacy runtime imports or duplicate service providers remain.
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: No dependencies; caller, contract, and notification-target inventory precedes implementation and retirement.
+- **Foundational (Phase 2)**: Depends on setup; isolated service testing and notification mocking block all user-story validation.
+- **US1 (Phase 3)**: Depends on Phase 2; establishes the canonical service surface and cross-interface task behavior.
+- **US2 (Phase 4)**: Depends on Phase 2; assignment backend/UI work can proceed independently, while paired adapter acceptance uses the US1 service surface.
+- **US3 (Phase 5)**: Recurrence and completion domain work depends on Phase 2 and can proceed separately; the two-member panel journey integrates US1, US2, and US3 behavior.
+- **US4 (Phase 6)**: Operation coverage may proceed after Phase 2; duplicate-provider/package retirement depends on US1–US3 compatibility and rollback preparation.
+- **US5 (Phase 7)**: Depends on Phase 2 and the canonical dispatcher from US1; final validation depends on both service surfaces being present.
+- **Polish (Phase 8)**: Depends on all selected stories and final compatibility/deployment changes.
+
+### User Story Dependencies
+
+- **US1 (P1)**: Starts after Phase 2; establishes consistent task behavior and the canonical service surface.
+- **US2 (P1)**: Starts after Phase 2; assignment work can proceed independently, with paired-service acceptance using the US1 service surface.
+- **US3 (P1)**: Domain recurrence/completion work starts after Phase 2; the end-to-end panel acceptance depends on assignment UI from US2 and service behavior from US1.
+- **US4 (P2)**: Reusable-operation coverage may proceed after Phase 2; legacy package and duplicate provider retirement must wait for US1–US3 compatibility tests and rollback readiness.
+- **US5 (P2)**: Operational implementation uses the US1 canonical entrypoint and must be verified with isolated storage and mocked notifications.
+
+### Within Each User Story
+
+- Write and run the story tests before implementation; verify the new cases fail for the missing behavior.
+- Complete backend domain operations before dependent adapter/UI integration.
+- Do not retire legacy callers, entrypoints, or packages until service compatibility and rollback readiness have been verified.
+- Implement and validate the operational contract against a temporary database before enabling the configured notification service in a deployment.
+
+## Parallel Opportunities
+
+- T003 and T004 can be authored in parallel because they target separate integration and unit test files.
+- In US2, T008 and T009 can be authored in parallel; UI implementation follows the assignment behavior and connector contract.
+- In US3, T013, T014, and T015 can be authored in parallel because the end-to-end, recurrence, and completion tests target separate files; T017 depends on the window semantics from T016.
+- In US4, T020 and T021 can be authored in parallel. Documentation task T026 can proceed alongside T023 after the staged deployment sequence is agreed, but T025 must wait for migrated callers and verified compatibility.
+- In US5, T027 and T029 can be authored in parallel because tests and documentation target separate files; T028 follows the test contract.
+
+## Parallel Example: User Story 1
+
+```text
+Task T003: Add paired operation integration tests in tests/integration/test_assistant_actions.py
+Task T004: Add service contract, identity, direct-panel-call, and privacy tests in tests/unit/test_pyscript_entrypoint.py
+```
+
+## Parallel Example: User Story 3
+
+```text
+Task T013: Add the two-member panel journey in tests/e2e/due-today.spec.ts
+Task T014: Add recurrence-window tests in tests/unit/test_recurrence.py
+Task T015: Add completion/history tests in tests/unit/test_complete_occurrence.py and tests/integration/test_assistant_actions.py
+```
+
+## Implementation Strategy
+
+### MVP First (User Story 1)
+
+1. Complete the caller/contract inventory and isolated service fixture.
+2. Implement US1's paired tests, shared create/update behavior, and canonical service entrypoint.
+3. Validate cross-interface task persistence and atomic errors using a temporary database.
+4. **STOP and validate** the independently testable US1 slice before expanding to assignment and recurrence.
+
+### Incremental Delivery
+
+1. Complete setup and foundational test isolation.
+2. Deliver US1 for core cross-interface consistency.
+3. Deliver US2 for assignment selection, scope display, and due visibility.
+4. Deliver US3 for recurrence windows, completion, readable history, and the two-member panel completion journey.
+5. Deliver US4 reusable-operation coverage and only then staged duplicate-provider/package retirement and documentation.
+6. Deliver US5 status, bounded metrics, structured logs, and critical-failure alerts through Home Assistant.
+7. Run the focused quickstart checks and relevant browser journey before completion.
+
+## Notes
+
+- `[P]` indicates tasks that can proceed concurrently without editing the same files or depending on incomplete tasks.
+- User-story labels map directly to the stories in `specs/003-shared-task-backend/spec.md`.
+- Use only temporary SQLite databases for tests. Never inspect, migrate, move, copy, recreate, or mutate the configured production database.

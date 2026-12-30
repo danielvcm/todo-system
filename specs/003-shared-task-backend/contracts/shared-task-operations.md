@@ -1,0 +1,181 @@
+# Shared Task Operations Contract
+
+**Feature**: [Shared Task Backend](../spec.md)
+
+This contract defines reusable backend operations and the two existing Home
+Assistant adapter surfaces. The operation layer is independent of assistant
+request/response formats.
+
+## Shared operation rules
+
+- Implement domain validation, schedule/recurrence calculations, assignment
+  rules, persistence, and domain errors in the canonical
+  `todo_system` package.
+- The deployed `ha/pyscript/todo_services.py` is the only Pyscript service
+  entrypoint for this feature. It houses the panel dispatcher and all eight
+  assistant-facing services as separate top-level service functions.
+- Operations accept explicit domain arguments and a resolved `db_path`;
+  adapters must pass the resolved `todo_system.config.DB_PATH` explicitly.
+- Each user-facing adapter obtains the actor from injected Home Assistant
+  `context.user_id`, resolves current household membership, and passes the
+  resolved actor as trusted internal context. Never trust identity in request
+  parameters.
+- Do not expose raw HA IDs in member, task, due-list, search, completion, or
+  history results.
+- Shared operations return domain results/errors. Adapters translate them to
+  their established public contract.
+- All operations except initialization/synchronization require an authenticated
+  current member. Assignment does not limit household management.
+
+## Operation inventory
+
+| Capability | Shared operation behavior | Panel adapter | Assistant adapter |
+|---|---|---|---|
+| Current member lookup | Return readable current members | `list_users` | `todo_list_household_members` |
+| Task search/list | Apply shared filters, ranking, bounds, readable assignments | `search_tasks` and `list_tasks` as panel actions | `todo_search_tasks` |
+| Task creation | Validate title, scope, member, and complete schedule atomically | `create_task` | `todo_create_task` |
+| Due retrieval | Expand date/window/recurrence, suppress completed/expired windows, filter personal visibility | `list_due` | `todo_get_due_tasks` |
+| Occurrence completion | Validate eligibility; persist actor; preserve first completion | `complete_occurrence` | `todo_complete_task` |
+| Task update | Validate resulting assignment/schedule before atomic partial update | `update_task` | `todo_update_task` |
+| Task deletion | Delete selected task and dependent history according to existing behavior | `delete_task` | `todo_delete_task` plus assistant confirmation |
+| Completion history | Return bounded completed history with readable actor | `get_task_history` | `todo_get_task_history` |
+
+The panel does not need a view for every operation in this feature, but its
+service function must invoke the reusable operation directly without
+invoking assistant-only confirmation, intent handling, or result projection.
+
+## Panel service contract
+
+- **Domain/service**: `pyscript.handle_request`
+- **Request**: `{ "action": "<operation>", "params": { ... } }`
+- **Result**: Direct operation result, with the existing response-call behavior.
+- **Supported actions**: Preserve current public actions (`list_due`,
+  `create_task`, `update_task`, `delete_task`, `complete_occurrence`,
+  `get_task_history`, `list_users`, and `list_tasks`) and expose the shared
+  search operation through this panel adapter. Also expose the read-only
+  `get_operational_status` action for readiness and bounded operational
+  metrics; it is an action on this existing service, not a new Pyscript
+  service.
+- **Identity**: Pyscript-injected `context.user_id`; reject missing or
+  non-member callers. Never accept a caller ID from `params`.
+- **Assignments**: Readable current-member selection; individual scope has one
+  current assignee, shared/unassigned scope has none. Due retrieval filters
+  individual/shared/unassigned according to the member rules.
+- **Errors**: Invalid or unauthorized operations remain explicit errors; no
+  successful empty-result fallback. Validation failures do not partially
+  mutate task state.
+- **Operational status**: Require the authenticated current-member context.
+  Verify current membership through the canonical database before returning
+  any status or metrics. If membership cannot be verified, return an explicit
+  error with no status payload; do not relax authorization. After membership
+  verification, check readiness using the configured canonical path and a
+  read-only query; never create or modify the database or return its path.
+  Return a `status` string (`ready` or `not_ready`) and a `metrics` object
+  keyed by the fixed labels below. Use `status: "not_ready"` when the
+  subsequent readiness check fails; do not include the path or raw exception
+  details.
+- **Metric labels and fields**: Use only fixed labels of the form
+  `panel:<supported panel action>`, `assistant:<one of the eight named service
+  functions>`, or `panel:invalid_action`. For each label, report
+  `request_count`, `error_count`, `error_rate`
+  (`error_count / request_count`, or zero when there were no requests),
+  `mean_latency_ms`, `max_latency_ms`, and `throughput_per_minute`
+  (`request_count / 5`) over the trailing five minutes. Error metrics include
+  all failed/denied requests, including expected validation and authorization
+  rejections; alerts do not. Metrics are bounded, process-local, reset on
+  Pyscript restart, and not audit data. Labels and results contain no
+  household data.
+
+## Operational logging, metrics, and alerts
+
+- Instrument panel and assistant operations with structured logs containing
+  only a fixed operation label, outcome, and elapsed time. Do not log raw HA
+  identities, member/task names, request parameters, or task data.
+- Keep basic request count, error count/rate, mean/max latency, and
+  requests-per-minute throughput metrics bounded and process-local over the
+  trailing five minutes. Expose them only through
+  `get_operational_status`; document that metrics reset on Pyscript restart
+  and are not audit data.
+- Notify the configured Home Assistant notification service only for critical
+  initialization, database-availability, or unexpected adapter/backend
+  failures, using the fixed categories `backend_initialization`,
+  `database_unavailable`, and `unexpected_operation_failure`. Invalid requests
+  and membership denials are expected and do not alert. Deduplicate
+  notifications to at most one alert per category in five minutes; continue
+  logging/counting failures while alerts are suppressed. If notification
+  delivery fails, log that failure explicitly without hiding or replacing the
+  original service error.
+- Tests use a temporary database and a mocked notification service. No
+  production database or external observability service is used.
+
+## Assistant service contract
+
+- Keep the eight top-level services registered with direct
+  `@service(supports_response="only")` decorators in
+  `ha/pyscript/todo_services.py`, alongside the existing panel
+  `handle_request` service. The domain remains `pyscript`; service names are
+  the decorated function names.
+- Do not use a separate `ha/pyscript/assistant_actions.py` service entrypoint
+  or import `pyscripts.assistant_actions`. Keep task validation and
+  domain-level result decisions in `todo_system`; the corresponding named
+  service functions may perform assistant-specific parameter translation,
+  confirmation safeguards, and response formatting.
+- Do not route assistant calls through the panel's generic
+  `handle_request(action, params)` dispatcher, and do not replace the named
+  assistant services with an action-selector service.
+- Preserve the eight assistant script names and input/output behavior in
+  `specs/002-assistant-task-actions/contracts/assistant-actions.md`.
+- The assistant adapter may retain exact-username interpretation,
+  confirmation safeguards (notably deletion), and assistant-readable
+  `status/data/error` formatting. Domain validation and task decisions belong
+  to shared operations.
+- Resolve the same authenticated caller context as the panel; ordinary
+  assistant action fields do not authenticate the caller.
+- Preserve deployment locations: service entrypoint under
+  `/config/pyscript/` and backend under
+  `/config/horacio_tailored_components/todo_system_backend/todo_system/`.
+
+## Assignment and occurrence invariants
+
+- Scope values are `individual`, `shared`, and `unassigned`.
+- Individual assignment resolves a readable current-member name to an
+  internal ID. Shared scope assigns the task to the household as a whole and
+  applies to every current household member; it has no single individual
+  assignee ID. Unassigned scope has no member assignment. The distinct scope
+  value prevents shared tasks from being treated as unassigned.
+- Assistant results include all current household member names in
+  `assignee_usernames` for shared tasks, one name for an individual task, and
+  an empty list for unassigned tasks.
+- Personal due retrieval returns individual work only to its assignee, shared
+  work once per current member, and no unassigned work. Household management
+  operations are not restricted by assignment.
+- Due intervals are inclusive and one completion closes the interval.
+- Generated recurrence dates are grouped by recurrence period into a window
+  bounded by the earliest/latest matching dates in the period, inclusive. A
+  single matching date is a one-day window. An incomplete window expires at
+  its end; the next scheduled window becomes eligible independently.
+- Completion-relative expired windows advance from the missed window's
+  scheduled start by the configured interval. Existing recurrence rule forms,
+  inclusive `until`, missing-date skips, and legacy `interval_days` behavior
+  remain supported.
+- Repeated or concurrent completion reports already completed and preserves
+  the original timestamp and actor.
+- Completion history and task results return readable names and never raw HA
+  user IDs.
+
+## Persistence and compatibility
+
+- No database path, schema, or data migration is introduced for consolidation.
+- Keep `todo_system.config.DB_PATH` authoritative; each storage call receives
+  the resolved path explicitly.
+- Keep existing public service names and assistant script contracts.
+  Inventory and migrate imports from `ha.pyscripts.*`, tests, deployment
+  copies, and docs before removing the source package and its deployed
+  `/config/pyscript/modules/pyscripts/` copy. After offline compatibility
+  tests pass and rollback copies are ready, disable the stale top-level
+  assistant entrypoint, install the merged service file/backend, remove only
+  the obsolete assistant module bundle, and reload Pyscript. Verify all
+  contracts after reload so two active providers never register the same
+  named services. Maintain rollback restoring the old service files/module
+  bundle without touching the database.
+- Backend behavior is tested against isolated temporary databases only.

@@ -87,6 +87,22 @@ def _migration_2():
 MIGRATIONS.append(_migration_2())
 
 
+def _migration_3():
+    return (
+        3,
+        """
+        BEGIN;
+        ALTER TABLE occurrences
+            ADD COLUMN completed_by_ha_user_id TEXT;
+        INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '3');
+        COMMIT;
+        """,
+    )
+
+
+MIGRATIONS.append(_migration_3())
+
+
 def get_schema_version(conn: sqlite3.Connection) -> int:
     cur = conn.cursor()
     cur.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);")

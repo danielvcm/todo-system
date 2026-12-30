@@ -65,6 +65,43 @@ def _migration_1():
 MIGRATIONS.append(_migration_1())
 
 
+def _migration_2():
+    return (
+        2,
+        """
+        BEGIN;
+        ALTER TABLE tasks
+            ADD COLUMN assignment_scope TEXT NOT NULL DEFAULT 'unassigned';
+        UPDATE tasks
+            SET assignment_scope = CASE
+                WHEN assignee_ha_user_id IS NOT NULL THEN 'individual'
+                ELSE 'unassigned'
+            END;
+        INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '2');
+        COMMIT;
+        """,
+    )
+
+
+MIGRATIONS.append(_migration_2())
+
+
+def _migration_3():
+    return (
+        3,
+        """
+        BEGIN;
+        ALTER TABLE occurrences
+            ADD COLUMN completed_by_ha_user_id TEXT;
+        INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '3');
+        COMMIT;
+        """,
+    )
+
+
+MIGRATIONS.append(_migration_3())
+
+
 def get_schema_version(conn: sqlite3.Connection) -> int:
     cur = conn.cursor()
     cur.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);")

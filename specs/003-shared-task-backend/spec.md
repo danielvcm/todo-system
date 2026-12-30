@@ -1,0 +1,217 @@
+# Feature Specification: Shared Task Backend
+
+**Feature Branch**: Not assigned (the feature directory is independent of the Git branch)
+
+**Created**: 2026-12-29
+
+**Status**: Draft
+
+**Input**: User description: "Consolidate the household task system so the Home Assistant panel and assistant actions use one authoritative implementation."
+
+## Clarifications
+
+### Session 2026-12-29
+
+- Q: What should happen when a recurring task's completion window ends without completion? → A: The occurrence expires and the next scheduled window becomes due, independently of completing the expired occurrence.
+- Q: Which recurrence types should use window expiration and independent advancement? → A: All recurring schedules, including completion-relative intervals.
+- Q: What anchors the next completion-relative window after an occurrence expires? → A: Advance from the missed occurrence's scheduled window start by the configured interval.
+- Q: How are multiple recurrence dates grouped into one occurrence window? → A: Matching dates within each recurrence period form one window bounded by the earliest and latest matching dates, inclusive; a period with one matching date has a one-day window, and a period with none has no occurrence.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Consistent Task Management Across Interfaces (Priority: P1)
+
+As a household member, I want task operations made through the panel or assistant to follow the same rules and affect the same household tasks so that changing interfaces does not change the result.
+
+**Why this priority**: Separate task behavior has caused drift and runtime errors. Consistent task outcomes are the central value of this feature.
+
+**Independent Test**: Using two household members and an isolated test database, create or update equivalent tasks through each interface and retrieve them through the other. Compare the persisted task fields, applicable occurrences, and completion records.
+
+**Acceptance Scenarios**:
+
+1. **Given** the same household and task details, **When** a member creates a task through either interface, **Then** both interfaces retrieve the same task and schedule from the shared task system.
+2. **Given** equivalent valid task requests through the two interfaces, **When** each is submitted, **Then** the same assignment, schedule, and domain outcome are persisted even if the interfaces format their responses differently.
+3. **Given** an invalid assignment or schedule, **When** either interface submits it, **Then** the request is rejected without partially changing task data.
+
+### User Story 2 - Clear and Consistent Assignment (Priority: P1)
+
+As a household member, I want to choose whether a task is assigned to one member, shared, or unassigned, and understand that assignment in the panel and personal due list.
+
+**Why this priority**: Assignment determines responsibility and due-task visibility, and the panel currently lacks clear assignment controls.
+
+**Independent Test**: With two current household members, create individual, shared, and unassigned tasks through the panel. View the due date as each member and compare those results with assistant retrieval for the same member.
+
+**Acceptance Scenarios**:
+
+1. **Given** a member creating a task in the panel, **When** they choose individual assignment, **Then** they can select a current household member by readable name and the task displays that name rather than an internal identity.
+2. **Given** a member creating a task, **When** they choose shared scope, **Then** the task is assigned to the household as a whole and applies to every current household member, while storing no single individual assignee; when they choose unassigned scope, the task has no member assignment. The panel clearly distinguishes the two scopes.
+3. **Given** an individual task due on a selected date, **When** either interface retrieves the personal due list, **Then** only its assignee sees it.
+4. **Given** a shared task due on a selected date, **When** either household member retrieves the personal due list, **Then** the task appears once and is clearly marked shared.
+5. **Given** an unassigned task due on a selected date, **When** either member retrieves the personal due list, **Then** it is omitted from that personal due list but remains available to household task-management operations.
+
+### User Story 3 - Matching Scheduling and Completion (Priority: P1)
+
+As a household member, I want due dates, intervals, recurrence, and completion to behave the same whichever interface I use so that one completion or schedule change is reflected throughout the household.
+
+**Why this priority**: Recurrence and completion behavior are particularly prone to divergence and must be reliable across interfaces.
+
+**Independent Test**: Through both interfaces, exercise single dates, inclusive due intervals, and supported recurring schedules with completion windows in an isolated database. Verify equivalent due results, interval-wide completion, recurrence progression after completion and after an expired window, and the recorded completing member.
+
+**Acceptance Scenarios**:
+
+1. **Given** a task with a supported schedule, **When** either interface requests tasks for a date, **Then** both report the same eligible, incomplete occurrence according to the household's existing schedule rules.
+2. **Given** a recurring task, **When** either interface creates, updates, retrieves, or completes it, **Then** recurrence validation and subsequent due dates follow the same supported recurrence rules.
+3. **Given** a current household member completes an occurrence through either interface, **When** the other interface retrieves due tasks and history, **Then** it sees the same completion state and readable completing-member attribution.
+4. **Given** an occurrence in an inclusive due interval has been completed, **When** either interface checks another eligible date in that interval, **Then** the occurrence is closed for the entire interval and repeated completion does not replace its original record.
+5. **Given** a recurring task, including one with a completion-relative interval, has a completion window, **When** either interface checks any date within that window, **Then** the same incomplete occurrence is eligible throughout the window; if it remains incomplete at the window's end, it expires and the next scheduled occurrence becomes due when its window starts, without requiring completion of the expired occurrence. For completion-relative intervals, the next window is anchored to the missed occurrence's scheduled window start plus the configured interval. For example, an every-weekend task is eligible on Saturday and Sunday.
+
+### User Story 4 - Reusable Operations and Safe Evolution (Priority: P2)
+
+As a maintainer, I want the panel and assistant to call reusable household task operations without making the panel depend on assistant-specific tools so that the panel can grow into a broader task-management experience.
+
+**Why this priority**: A reusable backend prevents future panel capabilities from creating another set of task rules or being limited by the assistant's interface.
+
+**Independent Test**: Map every current assistant task capability to a reusable operation and verify both interfaces can call the appropriate operations without routing panel behavior through assistant-only response or confirmation logic.
+
+**Acceptance Scenarios**:
+
+1. **Given** the current assistant capabilities, **When** the shared operation inventory is reviewed, **Then** member lookup, task search/list, create, due retrieval, completion, update, deletion, and completion history each have a reusable operation.
+2. **Given** a future panel-only capability, **When** it is added, **Then** it can build on shared task rules and operations without requiring a corresponding assistant tool or an assistant-specific request format.
+3. **Given** a legacy duplicate implementation or deployment step, **When** its callers are inventoried, **Then** it is retired only after required callers, Pyscript entrypoints, service contracts, and deployment paths are confirmed to remain supported.
+4. **Given** deployment documentation is updated, **When** an operator follows it, **Then** it identifies the canonical task backend and required interface adapters while preserving the configured database path and data.
+
+### User Story 5 - Operational Visibility (Priority: P2)
+
+As a maintainer, I want a safe Home Assistant-native way to check service readiness, observe basic operation metrics, and receive critical failure alerts so that I can diagnose backend problems without exposing household data.
+
+**Why this priority**: The shared service surface must be operable in Home Assistant, and failures must be diagnosable without logging private task or member details.
+
+**Independent Test**: With a temporary database and mocked Home Assistant notification service, verify the read-only status action reports readiness and bounded metrics, critical failures are alerted, and logs/results contain no raw identities or task details.
+
+**Acceptance Scenarios**:
+
+1. **Given** the canonical database exists and is readable, **When** an authenticated member requests operational status through the existing panel dispatcher, **Then** the response reports readiness and basic metrics without exposing the database path or household data.
+2. **Given** operational status is requested, **When** current membership cannot be verified because the configured database is unavailable, **Then** the request fails explicitly without returning status/metrics or creating/modifying a database file, and the critical failure is alerted through the configured Home Assistant channel.
+3. **Given** a current member has been verified, **When** the subsequent read-only readiness probe fails, **Then** operational status reports not-ready without exposing the database path or raw exception details.
+4. **Given** a critical backend or adapter failure occurs, **When** the service records the failure, **Then** it emits a structured, identity-free log and sends an alert through the configured Home Assistant notification service; ordinary validation and authorization rejections do not alert.
+
+### Edge Cases
+
+- The Home Assistant caller has no identity, is not a current household member, or requests an individual assignment to an unknown member.
+- Equivalent requests use invalid, conflicting, or unsupported schedule fields; neither entrypoint may leave partial task changes.
+- A completion is repeated or races with another member's completion; the original completion time and actor remain unchanged.
+- A recurrence rule includes an inclusive end date, a calendar date/ordinal that does not exist, or a completion window that ends without completion; both interfaces follow the same recurrence contract, and an expired occurrence does not block the next scheduled window.
+- A legacy caller still uses a task service or deployment path considered for retirement.
+- A deployment's resolved database path differs from a local Pyscript default; both adapters must use the configured authoritative path.
+- Operational status is requested while the configured database is missing or unreadable, or the configured notification service is unavailable; membership verification fails closed, failures remain explicit, and the health check never creates a database.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: Before changing task behavior or retiring code, maintainers MUST inventory the panel and assistant entrypoints, their public service contracts, current task operations, duplicate implementations, existing callers, and deployment steps.
+- **FR-002**: The existing `todo_system` backend MUST be the sole authority for task domain rules, recurrence behavior, and task storage used by both the Home Assistant panel and assistant actions.
+- **FR-003**: The shared backend MUST provide reusable operations for every current assistant capability: household-member lookup, task search/list, task creation, due-task retrieval, occurrence completion, task update, task deletion, and task completion history.
+- **FR-004**: Shared operations MUST support the task filters, result information, and outcomes required by the current assistant task contract while remaining callable without an assistant-specific request or response format.
+- **FR-005**: The panel MUST be able to call every shared operation that supports a current assistant task capability directly through its Home Assistant adapter, without an assistant-only wrapper. Panel-specific capabilities MUST be able to extend those operations and domain rules without being constrained by assistant-only actions or response schemas. This does not require adding a panel view for every operation in this feature.
+- **FR-006**: Platform adapters MAY translate authenticated Home Assistant requests, operation parameters, results, and errors, and assistant adapters MAY retain assistant-specific interaction behavior such as confirmation and response formatting. Adapters MUST delegate task validation, assignment rules, schedule rules, recurrence calculations, and persistence to the shared backend.
+- **FR-007**: Both interfaces MUST apply the same household identity and membership rules. Only a current authenticated household member may perform household task operations; identity supplied as ordinary task parameters MUST NOT be treated as proof of membership.
+- **FR-008**: The panel MUST let a user choose individual, shared, or unassigned task scope. Individual assignment MUST select a current household member by readable name. Shared scope MUST mean the task is assigned to the household as a whole and applies to every current member for due visibility and occurrence completion, while storing no single individual assignee ID. Unassigned scope MUST mean that no member is assigned. The panel MUST label shared tasks clearly and distinguish them from unassigned tasks.
+- **FR-009**: Personal due-task retrieval MUST show individual tasks only to their assignee, shared tasks once to every current household member, and no unassigned tasks. This presentation rule MUST NOT limit household task-management permissions outside the personal due list.
+- **FR-010**: Both interfaces MUST use the same supported schedule validation and recurrence behavior, including daily, weekly, monthly, and custom interval rules; fixed scheduling and valid completion-relative intervals; inclusive due windows and recurrence end dates; skipped missing calendar dates/ordinals; and compatibility with existing supported recurrence data. Recurring tasks MUST support inclusive completion windows, with an occurrence eligible throughout its window. An incomplete occurrence MUST expire when its window ends, and the next scheduled occurrence MUST become due at the start of its window independently of completion of the expired occurrence for all recurrence types, including completion-relative intervals. For a completion-relative interval, advance the next window from the missed occurrence's scheduled window start by the configured interval.
+- **FR-011**: Both interfaces MUST use the same occurrence-completion behavior and record the authenticated completing member. Completion history and task results MUST use readable member names and MUST NOT expose internal Home Assistant user IDs. A repeated or concurrent completion MUST report that the occurrence is already completed and MUST preserve the original completion record and actor.
+- **FR-012**: Search/list filters, partial updates, explicit field clearing, deletion outcomes, completion history, and invalid-operation handling MUST follow the existing task contracts through shared operations. Assistant-only interaction safeguards MAY be enforced by the assistant adapter without duplicating task-domain behavior.
+- **FR-013**: Preserve the panel's `pyscript.handle_request` contract and the existing eight named `pyscript.todo_*` response-only service contracts and assistant script contracts. Register the panel and assistant services as direct top-level service functions in the deployed `ha/pyscript/todo_services.py`; do not replace the named assistant services with a generic action selector. The panel's task capabilities MUST NOT be implemented by exposing an assistant-specific interface as its only backend interface.
+- **FR-014**: Before retiring any duplicate module, deployment artifact, or test reference, inventory its callers and compatibility requirements. Move assistant service validation/domain behavior into the appropriate `todo_system` domain modules, and keep only interface-specific translation and assistant interaction safeguards in the corresponding service functions in `ha/pyscript/todo_services.py`. The deployed `ha/pyscript/` directory remains required, but the `ha/pyscripts/` Python package MUST NOT be a runtime dependency; migrate its remaining callers and tests, remove its deployment references, and retire stale deployed copies only after the replacement services pass compatibility checks.
+- **FR-015**: The configured database path and existing database data MUST be preserved. Consolidation alone MUST NOT move, recreate, or migrate the database. Where a resolved backend `DB_PATH` is authoritative, every adapter MUST pass that resolved path explicitly to storage operations rather than relying on another module's default.
+- **FR-016**: Automated tests MUST exercise both interface service surfaces in the canonical Pyscript entrypoint against isolated temporary databases and verify equivalent operation outcomes, persisted results, assignment visibility, identity handling, recurrence, completion attribution, and explicit errors. Tests MUST NOT inspect or modify production database data.
+- **FR-017**: Deployment documentation and the assistant quickstart MUST describe the canonical backend, the single required Pyscript service entrypoint, deployment and reload/verification steps, compatibility service contracts, and preservation of the existing configured database path. They MUST NOT require deploying importable assistant modules under `/config/pyscript/modules/pyscripts/` and MUST NOT instruct operators to move, copy, recreate, or migrate the database as part of consolidation.
+- **FR-018**: This feature MUST establish reusable operations and deliver the explicitly specified panel assignment and shared-task presentation behavior; it MUST NOT require every future panel view or panel-only capability.
+- **FR-019**: Features 001 and 002 remain the source of their existing user-facing requirements. This feature adds cross-interface consistency and architecture requirements without rewriting those features' product scope.
+- **FR-020**: The implementation MUST remove runtime imports of `pyscripts.assistant_actions`, `pyscripts.todo_services`, and other `ha/pyscripts/` package modules from the assistant service path. The corresponding top-level `ha/pyscript/assistant_actions.py` entrypoint and deployed `pyscripts` module bundle MUST be retired as duplicate service providers only after the migrated `todo_services.py` services and rollback procedure are verified.
+- **FR-021**: The canonical Pyscript entrypoint MUST emit structured operation logs
+  for both service surfaces with a fixed operation label, outcome, and elapsed
+  time, without raw Home Assistant IDs, member/task names, request payloads, or
+  other household data. It MUST expose a read-only `get_operational_status`
+  action through the existing `pyscript.handle_request` dispatcher; it MUST
+  first verify the caller as a current household member using the canonical
+  database and then check readiness against the resolved canonical path
+  without creating or modifying the database. It MUST NOT reveal the path or
+  private data. Only after membership verification succeeds may the result
+  contain `status` (`ready` or `not_ready`) and metrics keyed by fixed
+  surface/operation labels. If membership cannot be verified, the action MUST
+  return an explicit error without status or metrics; it MUST NOT relax the
+  current-member rule. The fixed labels MUST use
+  `panel:<supported panel action>`, `assistant:<one of the eight named service
+  functions>`, or `panel:invalid_action`; labels MUST NOT contain request data.
+  For each label, the trailing-five-minute metrics MUST contain request count,
+  error count, error rate (`error_count / request_count`, or zero when there
+  were no requests), mean and maximum latency in milliseconds, and throughput
+  in requests per minute (`request_count / 5`). Error metrics include all
+  failed or denied requests, including expected validation and authorization
+  rejections; alerts do not. Metrics are process-local and reset on Pyscript
+  restart. Critical backend initialization, database availability, or
+  unexpected adapter failures MUST be sent to the configured Home Assistant
+  notification service with identity-free diagnostic context. Use the fixed
+  failure categories `backend_initialization`, `database_unavailable`, and
+  `unexpected_operation_failure`. Deduplicate alerts so repeated incidents
+  are alerted at most once per category in five minutes; continue logging and
+  counting suppressed failures. Expected validation and authorization
+  failures MUST NOT alert.
+  Notification-delivery failures MUST be logged explicitly and MUST NOT hide
+  the original service failure. No new Pyscript service, database, schema, or
+  external observability dependency is introduced.
+
+### Key Entities *(include if data involved)*
+
+- **Household Member**: A current member associated with an authenticated Home Assistant identity and a readable name used for assignment and completion attribution.
+- **Task**: A household chore with title, details, assignment scope, optional individual assignee, schedule, and active state.
+- **Occurrence**: A task instance eligible throughout its date window, with completion state, timestamp, and completing household member; an incomplete recurring occurrence expires at the end of its window.
+- **Recurrence Rule**: The supported schedule pattern governing when a recurring task becomes eligible, including its recurrence mode, completion window, and optional inclusive end date.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: All eight current assistant task capabilities map to reusable shared operations that the panel can call without invoking assistant-only interaction logic, and automated adapter tests directly invoke every operation callable from the panel.
+- **SC-002**: Cross-interface automated tests pass for 100% of the valid and invalid cases enumerated in the Cross-Interface Test Matrix below. Each case is exercised through both adapters; equivalent normalized outcomes are required, and rejected mutations leave persisted state unchanged.
+- **SC-003**: For two or more household members, automated acceptance tests pass for all three assignment scopes, verifying individual visibility, shared visibility exactly once per member, omission of unassigned tasks from personal due lists, readable labels, and completion attribution.
+- **SC-004**: Recurrence tests verify at least five successive eligible dates for each supported recurrence pattern and cover completion-relative behavior, inclusive completion windows and expiry for every supported recurrence type, advancement to the next scheduled window without completing the expired occurrence using the configured interval from its scheduled window start, inclusive end dates, missing calendar dates/ordinals, and existing recurrence compatibility.
+- **SC-005**: All cross-interface database tests use isolated temporary databases and explicitly resolved database paths; verification confirms the configured production database path and data are not changed by consolidation.
+- **SC-006**: Deployment documentation and the assistant quickstart identify the canonical backend and every required deployed adapter, and contain no instruction to move or recreate the configured database.
+- **SC-007**: The `ha/pyscripts/` runtime package and its deploy/test references are removed only after all callers are migrated and automated compatibility tests pass for the panel dispatcher and all eight named assistant services; the existing public service contracts remain available from the canonical entrypoint.
+- **SC-008**: In a panel end-to-end acceptance journey with two participating household members, each member can correctly identify individual, shared, and unassigned scope; both see the shared task exactly once, and either member can complete it so it disappears from both due lists with readable completion attribution.
+- **SC-009**: Operational-status tests verify the current-member check occurs
+  before status/metrics are returned; membership-verification failure returns
+  an explicit error with no status payload and never creates/modifies a
+  database. After successful membership verification, the action returns the
+  `ready`/`not_ready` status and specified per-label request count, error
+  count/rate, mean/max latency, and requests-per-minute metrics for the
+  trailing five minutes. Tests also verify identity-free structured logs,
+  critical alerts at most once per category per five minutes, no alerts for
+  expected validation or authorization rejections, and explicit notification
+  delivery failure without masking the original failure.
+
+### Cross-Interface Test Matrix (SC-002)
+
+Every listed case is part of the SC-002 denominator. For each case, run equivalent requests through the panel dispatcher and the named assistant operation using separate, identically seeded temporary databases. Compare normalized outcomes and persisted state. For invalid mutations, assert explicit equivalent error categories and unchanged state. Concurrency cases use both surfaces against an isolated shared database and verify the same first-write-wins invariant.
+
+| Case IDs | Valid cases | Invalid cases |
+|---|---|---|
+| Assignment | AS-01 individual assignment to a current member; AS-02 shared task assigned to the household as a whole, applies to every current member, and has no individual assignee ID (the assistant result lists all current member names); AS-03 unassigned task has no member assignment and is omitted from personal due lists | AS-04 unknown assignee; AS-05 non-member assignee; AS-06 shared or unassigned scope with an individual assignee |
+| Schedule | SCH-01 single date; SCH-02 inclusive date interval; SCH-03 daily recurrence; SCH-04 weekly recurrence with multiple matching dates in one window; SCH-05 monthly recurrence by day; SCH-06 monthly recurrence by weekday/ordinal, including skipped missing dates; SCH-07 fixed custom interval; SCH-08 completion-relative interval | SCH-09 incomplete date interval; SCH-10 end date before start date; SCH-11 malformed recurrence; SCH-12 unsupported recurrence; SCH-13 inclusive `until` earlier than the schedule start |
+| Completion | CMP-01 first completion of an eligible occurrence; CMP-02 repeat returns already-completed and preserves the original record; CMP-03 concurrent attempts preserve the first actor and timestamp | CMP-04 missing or non-member authenticated caller |
+| Update | UPD-01 partial update preserves omitted fields; UPD-02 explicit field clearing | UPD-03 unknown/non-member assignee; UPD-04 invalid resulting schedule, with no partial update |
+| Deletion | DEL-01 delete an existing task and its dependent data according to the existing contract | DEL-02 unknown task returns the existing explicit not-found outcome |
+| Search/list | SRCH-01 matching supported filters return the same bounded result; SRCH-02 valid query with no matches returns the same empty result | SRCH-03 malformed query returns an explicit validation error; SRCH-04 non-positive limit returns an explicit validation error |
+| History | HIST-01 completed records show a readable current member name; HIST-02 legacy actor-less records show unknown attribution | HIST-03 unknown task returns the existing explicit not-found outcome |
+| Privacy (applies to all valid result cases above) | PRIV-01 member, task, due, search/list, completion, and history responses contain no raw Home Assistant user IDs | — |
+
+## Assumptions
+
+- The existing `todo_system` package and configured database are the source of truth; code consolidation does not require a new service, database, login system, or database relocation.
+- Features 001 and 002 define existing product behavior and public contracts. Any necessary cross-interface consistency updates are limited to the behavior explicitly covered here.
+- The assistant may keep its own user-facing response format and confirmation flow, provided task-domain rules remain in the shared backend.
+- The panel may expose additional operations and views later; this feature does not require implementing all future panel capabilities.
+- A source and caller inventory will be completed before implementation removes or retires any existing service, module, or deployment step. The accepted target architecture is one deployed Pyscript service file, not preservation of the `ha/pyscripts/` package.
+- The Home Assistant deployment provides a configured notification service for critical operational alerts. Metrics are process-local, bounded to the trailing five-minute window, and reset when the Pyscript service process restarts; they are diagnostic rather than durable audit data.

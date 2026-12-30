@@ -28,7 +28,10 @@ def create_user(ha_user_id: str, username: str, db_path: Optional[str] = None) -
         user_id = cur.lastrowid
     return {"created_id": user_id, "ha_user_id": ha_user_id, "username": username}
 
-def list_users(db_path: Optional[str] = None) -> dict:
+def list_users(
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     """Return all users from the users table."""
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()

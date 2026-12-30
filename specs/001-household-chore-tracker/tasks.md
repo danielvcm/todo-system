@@ -5,7 +5,7 @@
 **Prerequisites**: `plan.md`, `spec.md`, `data-model.md`,
 `contracts/services.md`, `research.md`, and `quickstart.md`
 
-**Progress**: T001-T013 were completed before this update and remain checked.
+**Progress**: T001-T017 are complete and remain checked.
 The remaining tasks reflect the gaps documented in the updated plan; do not
 repeat the completed transport, database-path, schedule-validation, or
 recurrence-parser work.
@@ -45,10 +45,10 @@ authenticated caller context required by every story.
 - [X] T011 [P] Update `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts` to use JSON-object `recurrence_rule` payloads while serializing only in the backend against the existing SQLite text field.
 - [X] T012 [P] Update `specs/001-household-chore-tracker/contracts/services.md` with final direct-result shapes for `list_tasks`, history date filters, eligible completion, and schedule validation.
 - [X] T013 [P] Update `specs/001-household-chore-tracker/data-model.md` to distinguish canonical recurrence validation/storage from pending occurrence expansion; no production schema change is required.
-- [ ] T014 [P] Add temporary-database migration regression cases in `tests/unit/test_tasks_crud.py` for preserving existing task/occurrence rows, backfilling assigned rows as `individual`, null-assignee rows as `unassigned`, and leaving historical completion actors null.
-- [ ] T015 Add the additive assignment-scope and completion-actor migration in `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py`; preserve schema history and existing data without touching the configured production database.
-- [ ] T016 [P] Add `handle_request` context tests in `tests/unit/test_pyscript_entrypoint.py` for missing, unknown, and synchronized Home Assistant users, and verify a caller ID in request params is never trusted.
-- [ ] T017 Enforce synchronized-member identity before every user-facing action in `ha/pyscript/todo_services.py`; derive it only from Pyscript's injected service context, reject missing/non-member callers, pass the resolved caller ID explicitly to backend operations, and keep user synchronization as the source of membership.
+- [X] T014 [P] Add temporary-database migration regression cases in `tests/unit/test_tasks_crud.py` for preserving existing task/occurrence rows, backfilling assigned rows as `individual`, null-assignee rows as `unassigned`, and leaving historical completion actors null.
+- [X] T015 Align the schema migrations in `ha/horacio_tailored_components/todo_system_backend/todo_system/todo_db.py` and `ha/pyscripts/todo_db.py`, then add the completion-actor column without touching the configured production database.
+- [X] T016 [P] Add `handle_request` context tests in `tests/unit/test_pyscript_entrypoint.py` for missing, unknown, and synchronized Home Assistant users, and verify a caller ID in request params is never trusted.
+- [X] T017 Enforce synchronized-member identity before every user-facing action in `ha/pyscript/todo_services.py`; derive it only from Pyscript's injected service context, reject missing/non-member callers, pass the resolved caller ID explicitly to backend operations, and keep user synchronization as the source of membership.
 
 **Checkpoint**: The schema migration is verified against temporary databases,
 and every panel action requires an authenticated synchronized household member.

@@ -9,11 +9,8 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from pyscripts.config import DB_PATH
-    from pyscripts.todo_db import run_migrations
     from pyscripts.todo_services import (
         complete_occurrence,
-        create_task,
         delete_task,
         get_task_history,
         list_due,
@@ -21,19 +18,19 @@ try:
         search_tasks,
         update_task,
     )
-    from pyscripts._utils import with_db
-    from pyscripts.recurrence import (
+    from todo_system.config import DB_PATH
+    from todo_system import tasks_utils as _shared_tasks
+    from todo_system.todo_db import run_migrations
+    from todo_system._utils import with_db
+    from todo_system.recurrence import (
         expand,
         local_completion_date,
         next_after_completion_due_date,
         parse_recurrence,
     )
 except ImportError:
-    from ha.pyscripts.config import DB_PATH
-    from ha.pyscripts.todo_db import run_migrations
     from ha.pyscripts.todo_services import (
         complete_occurrence,
-        create_task,
         delete_task,
         get_task_history,
         list_due,
@@ -41,25 +38,24 @@ except ImportError:
         search_tasks,
         update_task,
     )
-    from ha.pyscripts._utils import with_db
-    from ha.pyscripts.recurrence import (
+    from ha.horacio_tailored_components.todo_system_backend.todo_system.config import (
+        DB_PATH,
+    )
+    from ha.horacio_tailored_components.todo_system_backend.todo_system import (
+        tasks_utils as _shared_tasks,
+    )
+    from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import (
+        run_migrations,
+    )
+    from ha.horacio_tailored_components.todo_system_backend.todo_system._utils import (
+        with_db,
+    )
+    from ha.horacio_tailored_components.todo_system_backend.todo_system.recurrence import (
         expand,
         local_completion_date,
         next_after_completion_due_date,
         parse_recurrence,
     )
-
-try:
-    import sys
-
-    installed_backend = Path(
-        "/config/horacio_tailored_components/todo_system_backend"
-    )
-    if installed_backend.is_dir() and str(installed_backend) not in sys.path:
-        sys.path.insert(0, str(installed_backend))
-    from todo_system.config import DB_PATH
-except ImportError:
-    pass
 
 logger = logging.getLogger("todo_system.assistant")
 
@@ -748,7 +744,7 @@ def create_assistant_task(
             if start_due_date > end_due_date:
                 raise ValueError("start_due_date must not be after end_due_date")
 
-        result = create_task(
+        result = _shared_tasks.create_task(
             {
                 "title": title,
                 "description": description,

@@ -104,43 +104,78 @@ def parse_recurrence(recurrence_json: str | dict | None) -> dict | None:
     return parsed
 
 
+def local_completion_date(completed_at: str) -> date:
+    """Return the household host-local date for a stored completion timestamp."""
+    parsed = datetime.fromisoformat(completed_at)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.date()
+
+
+def next_after_completion_due_date(task: dict) -> str | None:
+    """Return the next due date for an interval scheduled after completion."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start = task.get("start_due_date")
+    if not rule or rule.get("mode") != "after_completion" or not start:
+        return None
+
+    try:
+        start_date = date.fromisoformat(start)
+    except (TypeError, ValueError):
+        return None
+
+    interval_days = rule.get("interval_days")
+    if interval_days is None and rule.get("freq") == "daily":
+        interval_days = rule.get("interval")
+    if type(interval_days) is not int or interval_days <= 0:
+        return None
+
+    completion_dates = []
+    for completion in task.get("_completion_dates", []):
+        try:
+            completion_dates.append(local_completion_date(completion))
+        except (TypeError, ValueError):
+            continue
+    if not completion_dates:
+        return start_date.isoformat()
+    return (max(completion_dates) + timedelta(days=interval_days)).isoformat()
+
+
 def expand(task: dict, date: str) -> List[dict]:
     """Return occurrences for the given ISO date string.
 
-    This is intentionally minimal: supports a single `interval_days` rule
-    or a fixed `due_date`.
+    Supports legacy day intervals and completion-relative intervals.
     """
-    out = []
     target = datetime.fromisoformat(date).date()
+    out = []
 
     # explicit occurrence stored on task
     if task.get("due_date"):
-        try:
-            d = datetime.fromisoformat(task["due_date"]).date()
-            if d == target:
-                out.append({"task_id": task.get("id"), "due_date": date})
-            return out
-        except Exception:
-            pass
+        if datetime.fromisoformat(task["due_date"]).date() == target:
+            out.append({"task_id": task.get("id"), "due_date": date})
+        return out
 
     rule = parse_recurrence(task.get("recurrence_rule"))
     if not rule or "interval_days" not in rule:
         return out
 
-    interval = int(rule.get("interval_days", 0))
-    if interval <= 0:
+    until = datetime.fromisoformat(rule["until"]).date() if rule.get("until") else None
+    if until is not None and target > until:
         return out
 
-    # If task has a start_due_date, check if target falls on the interval
-    try:
-        start = task.get("start_due_date")
-        if not start:
-            return out
-        start_date = datetime.fromisoformat(start).date()
-        days = (target - start_date).days
-        if days >= 0 and days % interval == 0:
-            out.append({"task_id": task.get("id"), "due_date": date})
-    except Exception:
+    start = task.get("start_due_date")
+    if not start:
         return out
+    start_date = datetime.fromisoformat(start).date()
+
+    if rule["mode"] == "after_completion":
+        due_date = next_after_completion_due_date(task)
+        if due_date == target.isoformat():
+            out.append({"task_id": task.get("id"), "due_date": date})
+        return out
+
+    days = (target - start_date).days
+    if days >= 0 and days % rule["interval_days"] == 0:
+        out.append({"task_id": task.get("id"), "due_date": date})
 
     return out

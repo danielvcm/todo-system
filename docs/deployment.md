@@ -30,7 +30,7 @@ Install frontend dependencies once after cloning/updating the repository: `cd fr
   `deploy_todo_services.sh` for the task-service entry point and backend
   package. With remote `rsync` available, it removes stale files only inside
   `/config/www/todo-system/`; backend deployment does not delete extra files.
-- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/`, Python modules to `/config/pyscript/modules/pyscripts/`, and script definitions to `/config/scripts/assistant_actions.yaml`. It does not build the frontend or move the SQLite database.
+- `deploy_assistant_actions.sh` copies the action entry point to `/config/pyscript/`, assistant modules to `/config/pyscript/modules/pyscripts/`, the canonical `todo_system` package to `/config/horacio_tailored_components/todo_system_backend/todo_system/`, and script definitions to `/config/scripts/assistant_actions.yaml`. It does not build the frontend or move the SQLite database.
 - `deploy_todo_services.sh` copies `ha/pyscript/todo_services.py` to `/config/pyscript/` and the `todo_system` package to `/config/horacio_tailored_components/todo_system_backend/todo_system/`. It preserves this layout and does not copy, recreate, or migrate the database.
 - These scripts require SSH. They use `rsync` over SSH when it is installed locally and remotely; otherwise they use SSH/SCP.
 
@@ -85,9 +85,11 @@ Deploy only the action runtime with:
 ```
 
 The action deploy copies `ha/pyscript/assistant_actions.py`,
-`ha/pyscripts/*.py`, and `ha/assistant_actions.yaml` to the Pyscript and scripts
-locations under `/config`. It does not build or copy the frontend and does not
-copy, replace, or migrate the SQLite database. Back up the existing
+`ha/pyscripts/*.py`, the canonical backend package, and
+`ha/assistant_actions.yaml` to their Pyscript, custom-component, and scripts
+locations under `/config`. Both the panel and assistant actions then use the
+same task implementation and configured database. It does not build or copy
+the frontend and does not copy, replace, or migrate the SQLite database. Back up the existing
 `/config/data/todo.sqlite` file (or the configured `TODO_DB_PATH`) before
 deployment.
 

@@ -2,7 +2,6 @@ import sqlite3
 import json
 import os
 import fcntl
-from contextlib import contextmanager
 from pathlib import Path
 try:
     from .config import DB_PATH, PRAGMAS
@@ -60,6 +59,10 @@ class DatabaseConnection:
         if self.conn:
             self.conn.close()
             log.debug(f"Closed database connection to {self.db_path}")
+
+
+with_db = DatabaseConnection
+
 
 def safe_json_dumps(obj) -> str:
     return json.dumps(obj, default=str, ensure_ascii=False)

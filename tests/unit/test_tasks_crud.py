@@ -114,6 +114,91 @@ class TestTasksCRUD(unittest.TestCase):
                 db_path=self.db_path,
             )
 
+    def test_migration_preserves_rows_and_backfills_assignment_scope(self):
+        fd, legacy_db_path = tempfile.mkstemp(suffix=".sqlite")
+        os.close(fd)
+
+        def cleanup_legacy_db():
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(legacy_db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+        self.addCleanup(cleanup_legacy_db)
+        with sqlite3.connect(legacy_db_path) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ha_user_id TEXT UNIQUE NOT NULL,
+                    username TEXT,
+                    data TEXT
+                );
+                CREATE TABLE tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    description TEXT,
+                    assignee_ha_user_id TEXT,
+                    due_date TEXT,
+                    start_due_date TEXT,
+                    end_due_date TEXT,
+                    recurrence_rule TEXT,
+                    meta TEXT
+                );
+                CREATE TABLE occurrences (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    due_date TEXT NOT NULL,
+                    completed_at TEXT,
+                    data TEXT,
+                    UNIQUE(task_id, due_date),
+                    FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+                );
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO meta(key, value) VALUES ('schema_version', '1');
+                INSERT INTO users(id, ha_user_id, username)
+                    VALUES (1, 'ha-member-1', 'member-one');
+                INSERT INTO tasks(
+                    id, title, assignee_ha_user_id, due_date, recurrence_rule
+                ) VALUES
+                    (11, 'Assigned', 'ha-member-1', '2026-12-29', '{"interval_days": 7}'),
+                    (12, 'Backlog', NULL, NULL, NULL);
+                INSERT INTO occurrences(id, task_id, due_date, completed_at, data)
+                    VALUES (21, 11, '2026-12-22', '2026-12-22T12:00:00+00:00', '{"note":"done"}');
+                """
+            )
+
+        self.assertEqual(run_migrations(legacy_db_path), 3)
+
+        with sqlite3.connect(legacy_db_path) as conn:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT id, title, assignee_ha_user_id, assignment_scope "
+                    "FROM tasks ORDER BY id"
+                ).fetchall(),
+                [
+                    (11, "Assigned", "ha-member-1", "individual"),
+                    (12, "Backlog", None, "unassigned"),
+                ],
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT id, task_id, due_date, completed_at, "
+                    "completed_by_ha_user_id, data FROM occurrences"
+                ).fetchall(),
+                [
+                    (
+                        21,
+                        11,
+                        "2026-12-22",
+                        "2026-12-22T12:00:00+00:00",
+                        None,
+                        '{"note":"done"}',
+                    )
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,8 +3,15 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from ha.pyscripts.todo_db import run_migrations
+from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import (
+    run_migrations as run_backend_migrations,
+)
+from ha.horacio_tailored_components.todo_system_backend.todo_system import (
+    tasks_utils as shared_tasks,
+)
 from ha.pyscripts.todo_services import create_task, create_user, list_due
 from ha.pyscripts.assistant_actions import (
     complete_assistant_task,
@@ -23,12 +30,13 @@ class TestAssistantActionMigration(unittest.TestCase):
         os.close(fd)
 
     def tearDown(self):
-        try:
-            os.remove(self.db_path)
-        except Exception:
-            pass
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.remove(self.db_path + suffix)
+            except FileNotFoundError:
+                pass
 
-    def test_migration_2_maps_existing_assignments(self):
+    def test_migration_preserves_assignments_and_adds_completion_actor(self):
         conn = sqlite3.connect(self.db_path)
         conn.executescript(
             """
@@ -49,24 +57,44 @@ class TestAssistantActionMigration(unittest.TestCase):
                 recurrence_rule TEXT,
                 meta TEXT
             );
+            CREATE TABLE occurrences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                due_date TEXT NOT NULL,
+                completed_at TEXT,
+                data TEXT,
+                UNIQUE(task_id, due_date),
+                FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            );
             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
             INSERT INTO meta(key, value) VALUES ('schema_version', '1');
             INSERT INTO tasks(title, assignee_ha_user_id) VALUES ('Individual', 'ha-alex');
             INSERT INTO tasks(title, assignee_ha_user_id) VALUES ('Unassigned', NULL);
+            INSERT INTO occurrences(task_id, due_date, completed_at)
+                VALUES (1, '2026-12-28', '2026-12-28T12:00:00+00:00');
             """
         )
         conn.commit()
         conn.close()
 
-        self.assertGreaterEqual(run_migrations(self.db_path), 2)
+        self.assertEqual(run_migrations(self.db_path), 3)
+        self.assertEqual(run_backend_migrations(self.db_path), 3)
         conn = sqlite3.connect(self.db_path)
         rows = conn.execute(
             "SELECT title, assignment_scope FROM tasks ORDER BY id"
         ).fetchall()
+        occurrence = conn.execute(
+            "SELECT task_id, due_date, completed_at, completed_by_ha_user_id "
+            "FROM occurrences"
+        ).fetchone()
         conn.close()
         self.assertEqual(
             rows,
             [("Individual", "individual"), ("Unassigned", "unassigned")],
+        )
+        self.assertEqual(
+            occurrence,
+            (1, "2026-12-28", "2026-12-28T12:00:00+00:00", None),
         )
 
     def test_assignment_scope_persists_in_services(self):
@@ -98,6 +126,59 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertEqual(scopes["Individual"], "individual")
         self.assertEqual(scopes["Shared"], "shared")
 
+    def test_panel_and_assistant_actions_use_the_shared_task_backend(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+
+        with patch.object(
+            shared_tasks,
+            "create_task",
+            wraps=shared_tasks.create_task,
+        ) as shared_create:
+            assistant_result = create_assistant_task(
+                {
+                    "title": "Assistant-created",
+                    "assignment_scope": "individual",
+                    "assignee_username": "alex",
+                    "due_date": "2026-12-29",
+                },
+                self.db_path,
+            )
+
+        self.assertEqual(assistant_result["status"], "ok")
+        shared_create.assert_called_once()
+        assistant_task_id = assistant_result["data"]["task_id"]
+        panel_due = shared_tasks.list_due("2026-12-29", db_path=self.db_path)
+        assistant_task = next(
+            item for item in panel_due["occurrences"]
+            if item["task_id"] == assistant_task_id
+        )
+        self.assertEqual(
+            assistant_task["task"]["assignment_scope"],
+            "individual",
+        )
+
+        panel_task = shared_tasks.create_task(
+            {
+                "title": "Panel-created",
+                "assignment_scope": "shared",
+                "due_date": "2026-12-30",
+            },
+            db_path=self.db_path,
+        )
+        assistant_due = get_due_assistant_tasks(
+            "2026-12-30",
+            db_path=self.db_path,
+        )
+        self.assertEqual(assistant_due["status"], "ok")
+        self.assertIn(
+            panel_task["created_id"],
+            {
+                item["task_id"]
+                for item in assistant_due["data"]["occurrences"]
+            },
+        )
+
     def test_list_due_includes_assignment_scope(self):
         run_migrations(self.db_path)
         task = create_task(
@@ -112,6 +193,50 @@ class TestAssistantActionMigration(unittest.TestCase):
         occurrence = due["occurrences"][0]
         self.assertEqual(occurrence["task_id"], task["created_id"])
         self.assertEqual(occurrence["task"]["assignment_scope"], "unassigned")
+
+    def test_shared_backend_closes_due_window_and_preserves_completion_actor(self):
+        run_migrations(self.db_path)
+        task = shared_tasks.create_task(
+            {
+                "title": "Window task",
+                "assignment_scope": "shared",
+                "start_due_date": "2026-12-21",
+                "end_due_date": "2026-12-23",
+            },
+            db_path=self.db_path,
+        )
+
+        first = shared_tasks.complete_occurrence(
+            task["created_id"],
+            "2026-12-21",
+            db_path=self.db_path,
+            caller_ha_user_id="ha-alex",
+        )
+        repeated = shared_tasks.complete_occurrence(
+            task["created_id"],
+            "2026-12-21",
+            db_path=self.db_path,
+            caller_ha_user_id="ha-sam",
+        )
+        later_due = shared_tasks.list_due(
+            "2026-12-22",
+            db_path=self.db_path,
+        )
+
+        conn = sqlite3.connect(self.db_path)
+        completion = conn.execute(
+            "SELECT completed_at, completed_by_ha_user_id "
+            "FROM occurrences WHERE task_id = ? AND due_date = ?",
+            (task["created_id"], "2026-12-21"),
+        ).fetchone()
+        conn.close()
+        self.assertEqual(
+            first["completed"]["completed_at"],
+            repeated["completed"]["completed_at"],
+        )
+        self.assertEqual(completion[0], first["completed"]["completed_at"])
+        self.assertEqual(completion[1], "ha-alex")
+        self.assertEqual(later_due["occurrences"], [])
 
     def test_create_assistant_tasks_persists_all_assignment_scopes_once(self):
         run_migrations(self.db_path)

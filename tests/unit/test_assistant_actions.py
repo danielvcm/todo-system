@@ -89,6 +89,14 @@ class TestAssistantActionFoundations(unittest.TestCase):
         deploy_text = deploy_path.read_text()
         self.assertNotIn("todo.sqlite\" \"${HA_SSH_TARGET}", deploy_text)
         self.assertIn("Never copy, replace, or", deploy_text)
+        self.assertIn(
+            "ha/horacio_tailored_components/todo_system_backend/todo_system/",
+            deploy_text,
+        )
+        self.assertIn(
+            "${HA_CONFIG_DIR}/horacio_tailored_components/todo_system_backend",
+            deploy_text,
+        )
 
     def tearDown(self):
         os.remove(self.db_path)

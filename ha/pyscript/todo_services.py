@@ -6,8 +6,9 @@ from typing import Optional
 
 
 BACKEND_DIR = "/config/horacio_tailored_components/todo_system_backend"
-if BACKEND_DIR not in sys.path:
-    sys.path.append(BACKEND_DIR)
+if BACKEND_DIR in sys.path:
+    sys.path.remove(BACKEND_DIR)
+sys.path.insert(0, BACKEND_DIR)
 
 from todo_system.config import DB_PATH
 from todo_system._utils import DatabaseConnection, safe_json_loads
@@ -20,7 +21,7 @@ from todo_system.tasks_utils import (
     list_due,
     update_task,
 )
-from todo_system.users_utils import create_user, get_ha_users, list_users
+from todo_system.users_utils import get_ha_users, list_users
 
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,21 @@ log = logging.getLogger(__name__)
 
 def _resolved_db_path(db_path: str | Path | None = None) -> str:
     return str(Path(db_path or DB_PATH).resolve())
+
+
+def _resolve_caller_ha_user_id(context, db_path: str) -> str:
+    ha_user_id = getattr(context, "user_id", None)
+    if not ha_user_id:
+        raise ValueError("authenticated household member required")
+
+    with DatabaseConnection(db_path) as conn:
+        row = conn.execute(
+            "SELECT ha_user_id FROM users WHERE ha_user_id = ?",
+            (ha_user_id,),
+        ).fetchone()
+    if not row:
+        raise ValueError("authenticated household member required")
+    return row[0]
 
 
 @service
@@ -95,30 +111,45 @@ async def sync_users_from_ha(db_path: Optional[str] = None) -> dict:
 
 
 @service(supports_response="only")
-def handle_request(action: str, params: dict) -> dict:
+def handle_request(action: str, params: dict, context=None) -> dict:
     """Dispatch an action and return its result directly."""
     path = _resolved_db_path()
     params = params or {}
     log.debug("Dispatching todo action %s", action)
 
     try:
+        caller_ha_user_id = _resolve_caller_ha_user_id(context, path)
         if action == "list_due":
-            return list_due(params.get("date"), db_path=path)
+            return list_due(
+                params.get("date"),
+                db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
+            )
         if action == "create_task":
-            return create_task(params.get("task") or {}, db_path=path)
+            return create_task(
+                params.get("task") or {},
+                db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
+            )
         if action == "update_task":
             return update_task(
                 params.get("task_id"),
                 params.get("fields") or {},
                 db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
             )
-        if action == "delete_task":
-            return delete_task(params.get("task_id"), db_path=path)
         if action == "complete_occurrence":
             return complete_occurrence(
                 params.get("task_id"),
                 params.get("due_date"),
                 db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
+            )
+        if action == "delete_task":
+            return delete_task(
+                params.get("task_id"),
+                db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
             )
         if action == "get_task_history":
             return get_task_history(
@@ -126,14 +157,12 @@ def handle_request(action: str, params: dict) -> dict:
                 int(params.get("limit", 50)),
                 int(params.get("offset", 0)),
                 db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
             )
         if action == "list_users":
-            return list_users(db_path=path)
-        if action == "create_user":
-            return create_user(
-                params.get("ha_user_id"),
-                params.get("username"),
+            return list_users(
                 db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
             )
         if action == "list_tasks":
             from todo_system.tasks_utils import list_tasks
@@ -145,6 +174,7 @@ def handle_request(action: str, params: dict) -> dict:
                 limit=int(params.get("limit", 50)),
                 offset=int(params.get("offset", 0)),
                 db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
             )
         raise ValueError(f"Unknown action: {action}")
     except Exception as exc:

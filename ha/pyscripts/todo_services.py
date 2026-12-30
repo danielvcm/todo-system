@@ -5,25 +5,68 @@ that callers (or a Home Assistant integration) can use to invoke actions and
 receive responses via the `emit(event_type, payload)` callback.
 """
 from typing import Any, Callable, Optional
-try:
-    from pyscripts.todo_db import run_migrations
-    from pyscripts.recurrence import (
-        expand,
-        next_after_completion_due_date,
-        parse_recurrence,
-    )
-    from pyscripts._utils import with_db, safe_json_loads
-except ImportError:
-    from .todo_db import run_migrations
-    from .recurrence import (
-        expand,
-        next_after_completion_due_date,
-        parse_recurrence,
-    )
-    from ._utils import with_db, safe_json_loads
 from datetime import date, datetime, timedelta
 import json
 import logging
+import sys
+from pathlib import Path
+
+_BACKEND_DIRS = (
+    Path(__file__).resolve().parents[3]
+    / "horacio_tailored_components"
+    / "todo_system_backend",
+    Path("/config/horacio_tailored_components/todo_system_backend"),
+    Path(__file__).resolve().parents[1]
+    / "horacio_tailored_components"
+    / "todo_system_backend",
+)
+for _backend_dir in _BACKEND_DIRS:
+    if _backend_dir.is_dir():
+        if str(_backend_dir) not in sys.path:
+            sys.path.insert(0, str(_backend_dir))
+        break
+
+try:
+    if __package__ == "ha.pyscripts":
+        from ha.horacio_tailored_components.todo_system_backend.todo_system import (
+            tasks_utils as _shared_tasks,
+            users_utils as _shared_users,
+        )
+        from ha.horacio_tailored_components.todo_system_backend.todo_system._utils import (
+            DatabaseConnection as _SharedDatabaseConnection,
+            safe_json_loads as _shared_safe_json_loads,
+        )
+        from ha.horacio_tailored_components.todo_system_backend.todo_system.search_utils import (
+            search_tasks as _shared_search_tasks,
+        )
+        from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import (
+            run_migrations as _shared_run_migrations,
+        )
+        from ha.horacio_tailored_components.todo_system_backend.todo_system.config import (
+            DB_PATH as _SHARED_DB_PATH,
+        )
+    else:
+        from todo_system import tasks_utils as _shared_tasks
+        from todo_system import users_utils as _shared_users
+        from todo_system._utils import (
+            DatabaseConnection as _SharedDatabaseConnection,
+            safe_json_loads as _shared_safe_json_loads,
+        )
+        from todo_system.search_utils import search_tasks as _shared_search_tasks
+        from todo_system.todo_db import run_migrations as _shared_run_migrations
+        from todo_system.config import DB_PATH as _SHARED_DB_PATH
+except ImportError as exc:
+    raise ImportError(
+        "The shared todo_system backend must be installed before pyscripts"
+    ) from exc
+
+
+def _shared_db_path(db_path: Optional[str] = None) -> str:
+    return str(Path(db_path or _SHARED_DB_PATH).resolve())
+
+
+with_db = _SharedDatabaseConnection
+safe_json_loads = _shared_safe_json_loads
 
 logger = logging.getLogger("todo_system")
 
@@ -858,3 +901,38 @@ def handle_request(action: str, params: dict, emit: EventEmitter | None = None, 
     except Exception as exc:
         logger.exception("todo request failed", extra={"action": action, "params": params})
         raise RuntimeError(f"todo request failed for {action}: {exc}") from exc
+
+
+def initialize(db_path: str | None = None):
+    return _shared_run_migrations(_shared_db_path(db_path))
+
+
+def get_user_by_ha_id(
+    ha_user_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _SharedDatabaseConnection(_shared_db_path(db_path)) as conn:
+        row = conn.execute(
+            "SELECT id, ha_user_id, username, data FROM users WHERE ha_user_id = ?",
+            (ha_user_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "ha_user_id": row[1],
+        "username": row[2],
+        "data": _shared_safe_json_loads(row[3]) if row[3] else None,
+    }
+
+
+# Keep the deployed module API while routing operations to the canonical backend.
+list_due = _shared_tasks.list_due
+create_task = _shared_tasks.create_task
+update_task = _shared_tasks.update_task
+delete_task = _shared_tasks.delete_task
+complete_occurrence = _shared_tasks.complete_occurrence
+get_task_history = _shared_tasks.get_task_history
+search_tasks = _shared_search_tasks
+list_users = _shared_users.list_users
+create_user = _shared_users.create_user

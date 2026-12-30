@@ -108,7 +108,8 @@ Gemini via Assist / existing Telegram route
   -> one of eight exposed Home Assistant script tools
   -> list members when current usernames are not already known
   -> named Pyscript service
-  -> existing task operation with assistant-boundary validation/mapping
+  -> assistant-boundary validation/mapping
+  -> canonical todo_system task operation
   -> existing SQLite records
   -> structured service response
   -> script result returned to assistant

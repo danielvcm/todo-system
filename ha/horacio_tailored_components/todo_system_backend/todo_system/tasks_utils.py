@@ -54,22 +54,41 @@ def _validate_schedule(task: dict) -> dict | None:
     return recurrence_rule
 
 
-def create_task(task: dict, db_path: Optional[str] = None) -> dict:
+def create_task(
+    task: dict,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     """Insert a new task with basic validation and return created record."""
     if not task.get("title"):
         raise ValueError("title is required")
     task = dict(task)
+    assignment_scope = task.get("assignment_scope")
+    assignee_ha_user_id = task.get("assignee_ha_user_id")
+    if assignment_scope is None:
+        assignment_scope = (
+            "individual" if assignee_ha_user_id else "unassigned"
+        )
+    if assignment_scope not in ("individual", "shared", "unassigned"):
+        raise ValueError("invalid assignment_scope")
+    if assignment_scope == "individual" and not assignee_ha_user_id:
+        raise ValueError("individual tasks require an assignee")
+    if assignment_scope != "individual":
+        assignee_ha_user_id = None
+    task["assignment_scope"] = assignment_scope
+    task["assignee_ha_user_id"] = assignee_ha_user_id
     recurrence_rule = _validate_schedule(task)
     stored_recurrence_rule = json.dumps(recurrence_rule) if recurrence_rule else task.get("recurrence_rule")
 
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO tasks(title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta) VALUES(?,?,?,?,?,?,?,?,?)",
             (
                 task.get("title"),
                 task.get("description"),
-                task.get("assignee_ha_user_id"),
+                assignment_scope,
+                assignee_ha_user_id,
                 task.get("due_date"),
                 task.get("start_due_date"),
                 task.get("end_due_date"),
@@ -86,10 +105,39 @@ def create_task(task: dict, db_path: Optional[str] = None) -> dict:
     }
 
 
-def update_task(task_id: int, fields: dict, db_path: Optional[str] = None) -> dict:
+def update_task(
+    task_id: int,
+    fields: dict,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     if not task_id:
         raise ValueError("task_id required")
     fields = dict(fields)
+    assignment_fields = {"assignment_scope", "assignee_ha_user_id"}
+    if assignment_fields.intersection(fields):
+        with DatabaseConnection(db_path) as conn:
+            current = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id "
+                "FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        if current is None:
+            raise ValueError("task does not exist")
+        current_scope, current_assignee = current
+        assignment_scope = fields.get("assignment_scope", current_scope)
+        assignee_ha_user_id = fields.get(
+            "assignee_ha_user_id", current_assignee
+        )
+        if assignment_scope not in ("individual", "shared", "unassigned"):
+            raise ValueError("invalid assignment_scope")
+        if assignment_scope == "individual":
+            if not assignee_ha_user_id:
+                raise ValueError("individual tasks require an assignee")
+        else:
+            assignee_ha_user_id = None
+        fields["assignment_scope"] = assignment_scope
+        fields["assignee_ha_user_id"] = assignee_ha_user_id
     schedule_fields = {"due_date", "start_due_date", "end_due_date", "recurrence_rule"}
     serialized_fields = dict(fields)
     normalized_rule = None
@@ -133,7 +181,11 @@ def update_task(task_id: int, fields: dict, db_path: Optional[str] = None) -> di
     return {"updated_id": task_id, "fields": fields}
 
 
-def delete_task(task_id: int, db_path: Optional[str] = None) -> dict:
+def delete_task(
+    task_id: int,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     if not task_id:
         raise ValueError("task_id required")
     with DatabaseConnection(db_path) as conn:
@@ -143,7 +195,12 @@ def delete_task(task_id: int, db_path: Optional[str] = None) -> dict:
     return {"deleted_id": task_id}
 
 
-def complete_occurrence(task_id: int, due_date: str, db_path: Optional[str] = None) -> dict:
+def complete_occurrence(
+    task_id: int,
+    due_date: str,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     """Mark an occurrence completed; create if missing. Return updated occurrence."""
     if not task_id:
         raise ValueError("task_id required")
@@ -165,16 +222,19 @@ def complete_occurrence(task_id: int, due_date: str, db_path: Optional[str] = No
 
         if row:
             occ_id = row[0]
-            # update existing
             cur.execute(
-                "UPDATE occurrences SET completed_at = ? WHERE id = ?",
-                (now, occ_id),
+                "UPDATE occurrences SET "
+                "completed_by_ha_user_id = CASE WHEN completed_at IS NULL "
+                "THEN ? ELSE completed_by_ha_user_id END, "
+                "completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+                (caller_ha_user_id, now, occ_id),
             )
         else:
-            # create new
             cur.execute(
-                "INSERT INTO occurrences(task_id, due_date, completed_at) VALUES(?,?,?)",
-                (task_id, due_date, now),
+                "INSERT INTO occurrences("
+                "task_id, due_date, completed_at, completed_by_ha_user_id"
+                ") VALUES(?,?,?,?)",
+                (task_id, due_date, now, caller_ha_user_id),
             )
             occ_id = cur.lastrowid
 
@@ -196,7 +256,21 @@ def complete_occurrence(task_id: int, due_date: str, db_path: Optional[str] = No
         }
 
 
-def list_due(date: str, db_path: Optional[str] = None) -> dict:
+def _visible_to_caller(task: dict, caller_ha_user_id: str | None) -> bool:
+    if caller_ha_user_id is None:
+        return True
+    scope = task.get("assignment_scope") or "unassigned"
+    return scope == "shared" or (
+        scope == "individual"
+        and task.get("assignee_ha_user_id") == caller_ha_user_id
+    )
+
+
+def list_due(
+    date: str,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+) -> dict:
     """Return deduped list of occurrences and tasks applicable for `date`.
 
     Result format: {"date": date, "occurrences": [ ... ]}
@@ -214,7 +288,7 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
         for row in cur.fetchall():
             occ_id, task_id, due_date, completed_at, data = row
             # fetch task
-            cur.execute("SELECT id, title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks WHERE id = ?", (task_id,))
+            cur.execute("SELECT id, title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks WHERE id = ?", (task_id,))
             trow = cur.fetchone()
             task = None
             if trow:
@@ -222,13 +296,16 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
                     "id": trow[0],
                     "title": trow[1],
                     "description": trow[2],
-                    "assignee_ha_user_id": trow[3],
-                    "due_date": trow[4],
-                    "start_due_date": trow[5],
-                    "end_due_date": trow[6],
-                    "recurrence_rule": trow[7],
-                    "meta": safe_json_loads(trow[8]) if trow[8] else None,
+                    "assignment_scope": trow[3] or "unassigned",
+                    "assignee_ha_user_id": trow[4],
+                    "due_date": trow[5],
+                    "start_due_date": trow[6],
+                    "end_due_date": trow[7],
+                    "recurrence_rule": trow[8],
+                    "meta": safe_json_loads(trow[9]) if trow[9] else None,
                 }
+                if not _visible_to_caller(task, caller_ha_user_id):
+                    continue
             key = (task_id, due_date)
             if key in seen:
                 continue
@@ -243,19 +320,39 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
 
         # now scan tasks to find implicit occurrences
         cur.execute(
-            "SELECT id, title, description, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks"
+            "SELECT id, title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks"
         )
         for trow in cur.fetchall():
             task = {
                 "id": trow[0],
                 "title": trow[1],
                 "description": trow[2],
-                "assignee_ha_user_id": trow[3],
-                "due_date": trow[4],
-                "start_due_date": trow[5],
-                "end_due_date": trow[6],
-                "recurrence_rule": trow[7],
-                "meta": safe_json_loads(trow[8]) if trow[8] else None,
+                "assignment_scope": trow[3] or "unassigned",
+                "assignee_ha_user_id": trow[4],
+                "due_date": trow[5],
+                "start_due_date": trow[6],
+                "end_due_date": trow[7],
+                "recurrence_rule": trow[8],
+                "meta": safe_json_loads(trow[9]) if trow[9] else None,
+            }
+            if not _visible_to_caller(task, caller_ha_user_id):
+                continue
+            cur.execute(
+                "SELECT due_date, completed_at FROM occurrences "
+                "WHERE task_id = ? AND completed_at IS NOT NULL",
+                (task["id"],),
+            )
+            completed_occurrences = cur.fetchall()
+            task["_completion_dates"] = [
+                completed_at or due_date
+                for due_date, completed_at in completed_occurrences
+            ]
+            task["_completed_due_dates"] = [
+                due_date for due_date, _ in completed_occurrences
+            ]
+            task_for_response = {
+                key: value for key, value in task.items()
+                if not key.startswith("_")
             }
 
             # explicit single due_date
@@ -268,19 +365,21 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
                         "task_id": task["id"],
                         "due_date": date,
                         "completed_at": None,
-                        "task": task,
+                        "task": task_for_response,
                     })
                 continue
 
             # interval support: start_due_date <= date <= end_due_date
             if task.get("start_due_date") and task.get("end_due_date"):
                 try:
-                    from datetime import date as _date, datetime as _dt
-
-                    start = _dt.fromisoformat(task["start_due_date"]).date()
-                    end = _dt.fromisoformat(task["end_due_date"]).date()
-                    target = _dt.fromisoformat(date).date()
-                    if start <= target <= end:
+                    start = datetime.fromisoformat(task["start_due_date"]).date()
+                    end = datetime.fromisoformat(task["end_due_date"]).date()
+                    target = datetime.fromisoformat(date).date()
+                    completed_in_window = any(
+                        start <= datetime.fromisoformat(completed_date).date() <= end
+                        for completed_date in task["_completed_due_dates"]
+                    )
+                    if start <= target <= end and not completed_in_window:
                         key = (task["id"], date)
                         if key not in seen:
                             seen.add(key)
@@ -289,7 +388,7 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
                                 "task_id": task["id"],
                                 "due_date": date,
                                 "completed_at": None,
-                                "task": task,
+                                "task": task_for_response,
                             })
                         continue
                 except Exception:
@@ -308,7 +407,7 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
                                 "task_id": task["id"],
                                 "due_date": date,
                                 "completed_at": None,
-                                "task": task,
+                                "task": task_for_response,
                             })
                 except Exception:
                     pass
@@ -319,7 +418,11 @@ def list_due(date: str, db_path: Optional[str] = None) -> dict:
 
 
 def get_task_history(
-    task_id: int, limit: int = 50, offset: int = 0, db_path: Optional[str] = None
+    task_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
 ) -> dict:
     """Return paginated completed occurrences for a task."""
     if not task_id:

@@ -8,6 +8,7 @@ HA_CONFIG_DIR="${HA_CONFIG_DIR:-/config}"
 PYSCRIPT_DIR="${HA_CONFIG_DIR}/pyscript"
 MODULE_DIR="${PYSCRIPT_DIR}/modules"
 SCRIPT_DIR="${HA_CONFIG_DIR}/scripts"
+BACKEND_DIR="${HA_CONFIG_DIR}/horacio_tailored_components/todo_system_backend"
 HA_SSH_TARGET="${HA_SSH_TARGET:-}"
 
 validate_deploy_env
@@ -19,7 +20,7 @@ if ! command -v ssh >/dev/null 2>&1 || ! command -v scp >/dev/null 2>&1; then
 fi
 
 ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" \
-  "mkdir -p '${PYSCRIPT_DIR}' '${MODULE_DIR}/pyscripts' '${SCRIPT_DIR}'"
+  "mkdir -p '${PYSCRIPT_DIR}' '${MODULE_DIR}/pyscripts' '${SCRIPT_DIR}' '${BACKEND_DIR}/todo_system'"
 
 # Deploy only action code and script definitions. Never copy, replace, or
 # recreate the SQLite database or run migrations during deployment.
@@ -39,6 +40,9 @@ if command -v rsync >/dev/null 2>&1 &&
     "${ROOT_DIR}/ha/pyscripts/" \
     "${HA_SSH_TARGET}:${MODULE_DIR}/pyscripts/"
   rsync -av -e "$RSYNC_SSH" \
+    "${ROOT_DIR}/ha/horacio_tailored_components/todo_system_backend/todo_system/" \
+    "${HA_SSH_TARGET}:${BACKEND_DIR}/todo_system/"
+  rsync -av -e "$RSYNC_SSH" \
     "${ROOT_DIR}/ha/assistant_actions.yaml" \
     "${HA_SSH_TARGET}:${SCRIPT_DIR}/"
 else
@@ -46,10 +50,14 @@ else
     "${HA_SSH_TARGET}:${PYSCRIPT_DIR}/"
   scp "${SSH_ARGS[@]}" -r "${ROOT_DIR}/ha/pyscripts/." \
     "${HA_SSH_TARGET}:${MODULE_DIR}/pyscripts/"
+  scp "${SSH_ARGS[@]}" -r \
+    "${ROOT_DIR}/ha/horacio_tailored_components/todo_system_backend/todo_system/." \
+    "${HA_SSH_TARGET}:${BACKEND_DIR}/todo_system/"
   scp "${SSH_ARGS[@]}" "${ROOT_DIR}/ha/assistant_actions.yaml" \
     "${HA_SSH_TARGET}:${SCRIPT_DIR}/"
 fi
 
 echo "Installed assistant action files on ${HA_SSH_TARGET}:${HA_CONFIG_DIR}"
+echo "Installed the shared todo_system backend at ${HA_SSH_TARGET}:${BACKEND_DIR}/todo_system"
 echo "Installed script definitions at ${HA_SSH_TARGET}:${SCRIPT_DIR}/assistant_actions.yaml"
 echo "Existing SQLite database path was not moved."

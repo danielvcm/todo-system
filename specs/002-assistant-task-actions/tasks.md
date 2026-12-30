@@ -251,6 +251,18 @@ explicitly to storage helpers; do not rely on a local default or pass
 - [X] T063 Run the focused unit suite `pytest tests/unit/test_assistant_actions.py`
 - [X] T064 Run the focused integration suite `pytest tests/integration/test_assistant_actions.py`
 
+## Phase 13: Shared Backend Consolidation
+
+**Purpose**: Make the panel and assistant adapters use the same canonical
+`todo_system` task, recurrence, migration, and database implementation.
+
+- [X] T070 [P] Add an integration regression proving assistant creation delegates to the panel's canonical task backend and panel-created tasks are visible to assistant retrieval in `tests/integration/test_assistant_actions.py`
+- [X] T071 Add assignment-scope persistence, completion-actor persistence, and recurrence-aware due retrieval to `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`
+- [X] T072 Move bounded task search into the canonical backend and keep `ha/pyscripts/todo_services.py` compatibility exports delegated to it
+- [X] T073 Make assistant actions import the canonical backend and explicitly pass its resolved database path to storage operations in `ha/pyscripts/assistant_actions.py`
+- [X] T074 Deploy the canonical backend package with assistant actions and document the shared runtime path without moving the database in `scripts/deploy_assistant_actions.sh` and `specs/002-assistant-task-actions/quickstart.md`
+- [X] T075 Run the backend unit/integration suites and validate Python compilation, deployment shell syntax, and `git diff --check`
+
 ---
 
 ## Dependencies and Execution Order

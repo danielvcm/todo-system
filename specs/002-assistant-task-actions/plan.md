@@ -81,12 +81,12 @@ ha/
 ├── assistant_actions.yaml       # Eight script tool definitions; merge into HA scripts config
 ├── pyscript/
 │   └── assistant_actions.py     # Thin Pyscript service entry point
-└── pyscripts/                   # Existing task logic and SQLite package
-    ├── todo_services.py
-    ├── assistant_actions.py     # Assistant validation and response/business logic
-    ├── todo_db.py
-    ├── recurrence.py
-    └── _utils.py
+├── horacio_tailored_components/
+│   └── todo_system_backend/
+│       └── todo_system/          # Canonical task, recurrence, and SQLite backend
+└── pyscripts/                   # Assistant validation and compatibility adapters
+    ├── todo_services.py          # Public adapter/dispatcher, delegates storage calls
+    └── assistant_actions.py      # Assistant validation and response/business logic
 
 scripts/
 ├── deploy_assistant_actions.sh  # Deploy action runtime without building the frontend
@@ -99,7 +99,7 @@ tests/
     └── test_assistant_actions.py
 ```
 
-**Structure Decision**: Keep task/domain logic in the existing `ha/pyscripts/` Python package. Deploy that importable package under Pyscript's `modules/` directory and the thin service entry point under its supported script directory. Add a standalone Home Assistant script-definition file for the eight Assist-exposed tools and an action-only deploy helper. Unit tests cover mapping and validation; integration tests cover the services and assignment/recurrence migrations against a temporary database, including shared completion, both recurrence modes, search ordering/caps, confirmation-gated deletion, partial updates, and history pagination. The quickstart covers live Assist/Gemini and Telegram verification.
+**Structure Decision**: Keep `ha/horacio_tailored_components/todo_system_backend/todo_system/` as the sole task/storage backend for both the panel and assistant actions. Keep `ha/pyscripts/` for assistant validation, projections, and compatibility service adapters; those adapters delegate task operations, recurrence, migrations, and database access to `todo_system`. Deploy both the Pyscript modules and the canonical backend package without moving the configured SQLite database. Add a standalone Home Assistant script-definition file for the eight Assist-exposed tools and an action-only deploy helper. Unit tests cover mapping and validation; integration tests cover both entrypoints against a temporary database, including assignment, recurrence, search ordering/caps, confirmation-gated deletion, partial updates, and history pagination. The quickstart covers live Assist/Gemini and Telegram verification.
 
 ### Required Pyscript Implementation Rules
 
