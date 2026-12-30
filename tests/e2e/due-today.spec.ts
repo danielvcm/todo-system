@@ -40,6 +40,19 @@ test('shared work is visible to both members and can be completed or skipped', a
             skipped: false
           },
           {
+            id: 6,
+            title: 'Overdue interval',
+            due_date: yesterday,
+            start_due_date: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10),
+            end_due_date: yesterday,
+            recurrence_rule: null,
+            assignment_scope: 'shared',
+            completed_by: null,
+            skipped: false
+          },
+          {
             id: 3,
             title: 'Alex individual task',
             due_date: today,
@@ -100,6 +113,8 @@ test('shared work is visible to both members and can be completed or skipped', a
                   id: number;
                   title: string;
                   due_date: string;
+                  start_due_date?: string;
+                  end_due_date?: string;
                   recurrence_rule: Record<string, unknown> | null;
                   assignment_scope: string;
                 }) => ({
@@ -111,6 +126,8 @@ test('shared work is visible to both members and can be completed or skipped', a
                     id: task.id,
                     title: task.title,
                     assignment_scope: task.assignment_scope,
+                    start_due_date: task.start_due_date ?? null,
+                    end_due_date: task.end_due_date ?? null,
                     recurrence_rule: task.recurrence_rule
                   }
                 }))
@@ -169,6 +186,9 @@ test('shared work is visible to both members and can be completed or skipped', a
   await page.goto('http://127.0.0.1:4173/');
   await expect(await page.getByRole('heading', { name: 'Shared completion' })).toBeVisible();
   await expect(await page.getByRole('heading', { name: 'Overdue recurring' })).toBeVisible();
+  await expect(await page.getByRole('heading', { name: 'Overdue interval' })).toBeVisible();
+  await expect(page.getByText('Overdue', { exact: true })).toHaveCount(2);
+  await expect(page.getByText(/Due window /)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Alex individual task' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sam individual task' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Unassigned task' })).toHaveCount(0);

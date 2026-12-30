@@ -14,6 +14,9 @@ interface OccurrenceItem {
     assignment_scope?: 'individual' | 'shared' | 'unassigned';
     assignee_username?: string | null;
     assignee_usernames?: string[];
+    due_date?: string | null;
+    start_due_date?: string | null;
+    end_due_date?: string | null;
     recurrence_rule?: string | Record<string, unknown> | null;
   };
 }
@@ -139,20 +142,31 @@ function DueList({ queryDate: queryDateProp }: DueListProps) {
     <>
       {notice ? <p className="state-card" role="status">{notice}</p> : null}
       <div className="list-stack" role="list">
-        {items.map((item) => (
-          <OccurrenceRow
-            key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
-            title={item.task?.title ?? 'Untitled'}
-            assignee={item.task?.assignee_username ?? undefined}
-            assignmentScope={item.task?.assignment_scope}
-            dueLabel={item.due_date ? `Due ${item.due_date}` : undefined}
-            recurrence={Boolean(item.task?.recurrence_rule)}
-            completed={Boolean(item.completed_at)}
-            actionPending={actionPending}
-            onComplete={() => void completeOccurrence(item)}
-            onSkip={() => void skipOccurrence(item)}
-          />
-        ))}
+        {items.map((item) => {
+          const isOverdue = Boolean(
+            !item.completed_at && item.due_date && item.due_date < queryDate
+          );
+          const dueLabel = item.task?.start_due_date && item.task?.end_due_date
+            ? `Due window ${item.task.start_due_date} – ${item.task.end_due_date}`
+            : item.due_date
+              ? `Due ${item.due_date}`
+              : undefined;
+          return (
+            <OccurrenceRow
+              key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
+              title={item.task?.title ?? 'Untitled'}
+              assignee={item.task?.assignee_username ?? undefined}
+              assignmentScope={item.task?.assignment_scope}
+              dueLabel={dueLabel}
+              overdue={isOverdue}
+              recurrence={Boolean(item.task?.recurrence_rule)}
+              completed={Boolean(item.completed_at)}
+              actionPending={actionPending}
+              onComplete={() => void completeOccurrence(item)}
+              onSkip={() => void skipOccurrence(item)}
+            />
+          );
+        })}
       </div>
     </>
   );

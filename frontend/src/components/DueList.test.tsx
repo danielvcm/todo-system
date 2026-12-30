@@ -95,4 +95,70 @@ describe('DueList', () => {
       due_date: '2026-06-27'
     });
   });
+
+  it('badges overdue one-time, interval, and recurring items with original due dates or windows', async () => {
+    vi.mocked(haConnector.request).mockResolvedValue({
+      date: '2026-06-27',
+      occurrences: [
+        {
+          occurrence_id: null,
+          task_id: 10,
+          due_date: '2026-06-24',
+          completed_at: null,
+          task: {
+            id: 10,
+            title: 'Overdue one-time',
+            assignment_scope: 'shared',
+            due_date: '2026-06-24'
+          }
+        },
+        {
+          occurrence_id: null,
+          task_id: 11,
+          due_date: '2026-06-25',
+          completed_at: null,
+          task: {
+            id: 11,
+            title: 'Overdue interval',
+            assignment_scope: 'shared',
+            start_due_date: '2026-06-22',
+            end_due_date: '2026-06-25'
+          }
+        },
+        {
+          occurrence_id: null,
+          task_id: 12,
+          due_date: '2026-06-26',
+          completed_at: null,
+          task: {
+            id: 12,
+            title: 'Overdue recurring',
+            assignment_scope: 'shared',
+            recurrence_rule: { interval_days: 7 }
+          }
+        },
+        {
+          occurrence_id: null,
+          task_id: 13,
+          due_date: '2026-06-27',
+          completed_at: null,
+          task: {
+            id: 13,
+            title: 'Due today',
+            assignment_scope: 'shared',
+            due_date: '2026-06-27'
+          }
+        }
+      ]
+    });
+
+    render(<DueList queryDate="2026-06-27" />);
+
+    expect(await screen.findByRole('heading', { name: 'Overdue one-time' })).toBeInTheDocument();
+    expect(screen.getAllByText('Overdue')).toHaveLength(3);
+    expect(screen.getByText('Due 2026-06-24')).toBeInTheDocument();
+    expect(screen.getByText('Due window 2026-06-22 – 2026-06-25')).toBeInTheDocument();
+    expect(screen.getByText('Due 2026-06-26')).toBeInTheDocument();
+    expect(screen.getByText('Due 2026-06-27')).toBeInTheDocument();
+  });
 });

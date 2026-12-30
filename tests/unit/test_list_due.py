@@ -64,6 +64,68 @@ class TestListDue(unittest.TestCase):
         self.assertEqual(len(occs), 1)
         self.assertEqual(occs[0]["task_id"], task_id)
 
+    def test_overdue_one_time_task_visibility_and_completion(self):
+        from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils import (
+            complete_occurrence,
+            create_task,
+        )
+
+        with sqlite3.connect(self.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                [("ha-alex", "Alex"), ("ha-sam", "Sam")],
+            )
+
+        alex_task = create_task(
+            {
+                "title": "Overdue Alex chore",
+                "assignment_scope": "individual",
+                "assignee_username": "Alex",
+                "due_date": "2026-06-10",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+        shared_task = create_task(
+            {
+                "title": "Overdue shared chore",
+                "assignment_scope": "shared",
+                "due_date": "2026-06-11",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+        unassigned_task = create_task(
+            {
+                "title": "Overdue unassigned chore",
+                "assignment_scope": "unassigned",
+                "due_date": "2026-06-11",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+
+        alex_due = list_due("2026-06-14", db_path=self.db_path, caller_ha_user_id="ha-alex")
+        alex_items = {item["task_id"]: item for item in alex_due["occurrences"]}
+        self.assertEqual(set(alex_items.keys()), {alex_task, shared_task})
+        self.assertEqual(alex_items[alex_task]["due_date"], "2026-06-10")
+        self.assertEqual(alex_items[shared_task]["due_date"], "2026-06-11")
+        self.assertNotIn(unassigned_task, alex_items)
+
+        sam_due = list_due("2026-06-14", db_path=self.db_path, caller_ha_user_id="ha-sam")
+        sam_items = {item["task_id"]: item for item in sam_due["occurrences"]}
+        self.assertEqual(set(sam_items.keys()), {shared_task})
+
+        # Complete overdue one-time task; original due_date is preserved and task disappears
+        completed = complete_occurrence(
+            alex_task,
+            "2026-06-14",
+            db_path=self.db_path,
+            caller_ha_user_id="ha-alex",
+        )
+        self.assertFalse(completed["already_completed"])
+        self.assertEqual(completed["completed"]["due_date"], "2026-06-10")
+
+        alex_after = list_due("2026-06-14", db_path=self.db_path, caller_ha_user_id="ha-alex")
+        self.assertEqual([item["task_id"] for item in alex_after["occurrences"]], [shared_task])
+
 
 if __name__ == "__main__":
     unittest.main()

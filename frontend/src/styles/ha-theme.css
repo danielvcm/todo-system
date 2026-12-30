@@ -161,6 +161,11 @@ select {
   font-size: 0.8rem;
 }
 
+.pill--overdue {
+  background: var(--error-color, #c62828);
+  color: var(--text-primary-color, #fff);
+}
+
 .error {
   color: var(--error-color, #c62828);
 }

@@ -273,7 +273,7 @@ class TestAssistantActionFoundations(unittest.TestCase):
         for bad_id, bad_date in (
             (999999, "2026-12-21"),
             (task_id, "2026-02-30"),
-            (task_id, "2026-12-22"),
+            (task_id, "2026-12-20"),
         ):
             self.assertEqual(
                 self.module.todo_complete_task(bad_id, bad_date, context=self.caller)["status"],

@@ -6,6 +6,7 @@ export interface OccurrenceRowProps {
   assignee?: string;
   assignmentScope?: 'individual' | 'shared' | 'unassigned';
   dueLabel?: string;
+  overdue?: boolean;
   recurrence?: boolean;
   completed?: boolean;
   onComplete?: () => void;
@@ -19,6 +20,7 @@ function OccurrenceRow({
   assignee,
   assignmentScope,
   dueLabel,
+  overdue = false,
   recurrence = false,
   completed = false,
   onComplete,
@@ -31,6 +33,9 @@ function OccurrenceRow({
       <div className="occurrence-row__content">
         <div className="occurrence-row__title-row">
           <h3>{title}</h3>
+          {overdue && !completed ? (
+            <span className="pill pill--overdue">{messages.overdue}</span>
+          ) : null}
           {completed ? <span className="pill">Completed</span> : null}
         </div>
         {assignmentScope === 'shared' ? (

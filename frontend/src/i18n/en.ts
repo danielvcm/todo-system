@@ -20,6 +20,7 @@ export const messages = {
   unassignedScope: 'Unassigned',
   unassigned: 'Unassigned',
   recurrence: 'Recurring',
+  overdue: 'Overdue',
   createTask: 'Create task',
   titleLabel: 'Title',
   descriptionLabel: 'Description',

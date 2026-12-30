@@ -388,24 +388,36 @@ def complete_occurrence(
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.cursor()
         task_row = conn.execute(
-            "SELECT start_due_date, end_due_date FROM tasks WHERE id = ?",
+            "SELECT due_date, start_due_date, end_due_date, recurrence_rule "
+            "FROM tasks WHERE id = ?",
             (task_id,),
         ).fetchone()
         if task_row is None:
             raise ValueError("task does not exist")
-        interval_start, interval_end = task_row
+        task_due_date, interval_start, interval_end, recurrence_rule = task_row
+        effective_due_date = due_date
+        if interval_start and interval_end and due_date > interval_end:
+            effective_due_date = interval_end
+        elif (
+            task_due_date
+            and not interval_start
+            and not recurrence_rule
+            and due_date > task_due_date
+        ):
+            effective_due_date = task_due_date
+
         # check if occurrence exists
         cur.execute(
             "SELECT id, completed_at, data FROM occurrences "
             "WHERE task_id = ? AND due_date = ?",
-            (task_id, due_date),
+            (task_id, effective_due_date),
         )
         row = cur.fetchone()
         if (
             (row is None or row[1] is None)
             and interval_start
             and interval_end
-            and interval_start <= due_date <= interval_end
+            and interval_start <= effective_due_date <= interval_end
         ):
             interval_completed = cur.execute(
                 "SELECT id, completed_at, data FROM occurrences "
@@ -434,7 +446,7 @@ def complete_occurrence(
                 "INSERT INTO occurrences("
                 "task_id, due_date, completed_at, completed_by_ha_user_id"
                 ") VALUES(?,?,?,?)",
-                (task_id, due_date, now, caller_ha_user_id),
+                (task_id, effective_due_date, now, caller_ha_user_id),
             )
             occ_id = cur.lastrowid
             already_completed = False
@@ -670,19 +682,19 @@ def list_due(
             if not _visible_to_caller(task, caller_ha_user_id):
                 continue
             cur.execute(
-                "SELECT due_date, completed_at, data FROM occurrences "
+                "SELECT id, due_date, completed_at, data FROM occurrences "
                 "WHERE task_id = ?",
                 (task["id"],),
             )
             task_occurrences = cur.fetchall()
             completed_occurrences = [
                 (due_date, completed_at)
-                for due_date, completed_at, data in task_occurrences
+                for _occ_id, due_date, completed_at, data in task_occurrences
                 if completed_at is not None
             ]
             skipped_occurrences = [
                 (due_date, data)
-                for due_date, _completed_at, data in task_occurrences
+                for _occ_id, due_date, _completed_at, data in task_occurrences
                 if _is_skipped(data)
             ]
             task["_completion_dates"] = [
@@ -701,21 +713,43 @@ def list_due(
                 if not key.startswith("_")
             }
 
-            # explicit single due_date
-            if task.get("due_date") == target_date:
-                key = (task["id"], target_date)
-                if key not in seen:
-                    seen.add(key)
-                    occurrences_out.append({
-                        "occurrence_id": None,
-                        "task_id": task["id"],
-                        "due_date": target_date,
-                        "completed_at": None,
-                        "task": task_for_response,
-                    })
-                continue
+            # explicit single due_date (due today or uncompleted overdue)
+            if task.get("due_date"):
+                task_due = task["due_date"]
+                if task_due == target_date:
+                    key = (task["id"], target_date)
+                    if key not in seen:
+                        seen.add(key)
+                        occurrences_out.append({
+                            "occurrence_id": None,
+                            "task_id": task["id"],
+                            "due_date": target_date,
+                            "completed_at": None,
+                            "task": task_for_response,
+                        })
+                    continue
+                if task_due < target_date and task_due not in task["_completed_due_dates"]:
+                    persisted_id = next(
+                        (
+                            occ_id
+                            for occ_id, occ_due, completed_at, data in task_occurrences
+                            if occ_due == task_due and completed_at is None and not _is_skipped(data)
+                        ),
+                        None,
+                    )
+                    key = (task["id"], task_due)
+                    if key not in seen:
+                        seen.add(key)
+                        occurrences_out.append({
+                            "occurrence_id": persisted_id,
+                            "task_id": task["id"],
+                            "due_date": task_due,
+                            "completed_at": None,
+                            "task": task_for_response,
+                        })
+                    continue
 
-            # interval support: start_due_date <= target_date <= end_due_date
+            # interval support: start_due_date <= target_date <= end_due_date, or overdue uncompleted
             if task.get("start_due_date") and task.get("end_due_date"):
                 try:
                     start = datetime.fromisoformat(task["start_due_date"]).date()
@@ -725,18 +759,40 @@ def list_due(
                         start <= datetime.fromisoformat(completed_date).date() <= end
                         for completed_date in task["_completed_due_dates"]
                     )
-                    if start <= target <= end and not completed_in_window:
-                        key = (task["id"], target_date)
-                        if key not in seen:
-                            seen.add(key)
-                            occurrences_out.append({
-                                "occurrence_id": None,
-                                "task_id": task["id"],
-                                "due_date": target_date,
-                                "completed_at": None,
-                                "task": task_for_response,
-                            })
-                        continue
+                    if not completed_in_window:
+                        if start <= target <= end:
+                            key = (task["id"], target_date)
+                            if key not in seen:
+                                seen.add(key)
+                                occurrences_out.append({
+                                    "occurrence_id": None,
+                                    "task_id": task["id"],
+                                    "due_date": target_date,
+                                    "completed_at": None,
+                                    "task": task_for_response,
+                                })
+                            continue
+                        if end < target:
+                            overdue_due = task["end_due_date"]
+                            persisted_id = next(
+                                (
+                                    occ_id
+                                    for occ_id, occ_due, completed_at, data in task_occurrences
+                                    if occ_due == overdue_due and completed_at is None and not _is_skipped(data)
+                                ),
+                                None,
+                            )
+                            key = (task["id"], overdue_due)
+                            if key not in seen:
+                                seen.add(key)
+                                occurrences_out.append({
+                                    "occurrence_id": persisted_id,
+                                    "task_id": task["id"],
+                                    "due_date": overdue_due,
+                                    "completed_at": None,
+                                    "task": task_for_response,
+                                })
+                            continue
                 except (TypeError, ValueError) as exc:
                     raise ValueError("stored due interval contains invalid dates") from exc
 
