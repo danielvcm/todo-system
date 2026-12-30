@@ -50,6 +50,37 @@ def list_users(
     return {"users": users}
 
 
+def get_user_by_username(
+    username: str,
+    db_path: Optional[str] = None,
+) -> dict | None:
+    """Resolve one exact current username to its internal Home Assistant ID."""
+    if not isinstance(username, str) or not username:
+        return None
+    with DatabaseConnection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT ha_user_id, username FROM users WHERE username = ?",
+            (username,),
+        ).fetchall()
+    if len(rows) != 1:
+        return None
+    return {"ha_user_id": rows[0][0], "username": rows[0][1]}
+
+
+def is_current_member(
+    ha_user_id: str,
+    db_path: Optional[str] = None,
+) -> bool:
+    if not ha_user_id:
+        return False
+    with DatabaseConnection(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE ha_user_id = ?",
+            (ha_user_id,),
+        ).fetchone()
+    return row is not None
+
+
 async def get_ha_users(hass):
     # Access the Home Assistant asynchronous auth manager
     auth_manager = hass.auth

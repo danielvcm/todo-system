@@ -4,7 +4,13 @@ import sqlite3
 import tempfile
 import unittest
 from ha.horacio_tailored_components.todo_system_backend.todo_system.todo_db import run_migrations
-from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils import create_task, update_task, delete_task
+from ha.horacio_tailored_components.todo_system_backend.todo_system.tasks_utils import (
+    create_task,
+    delete_task,
+    get_task_history,
+    list_due,
+    update_task,
+)
 
 
 class TestTasksCRUD(unittest.TestCase):
@@ -113,6 +119,127 @@ class TestTasksCRUD(unittest.TestCase):
                 {"title": "Invalid date", "due_date": "2026-02-30"},
                 db_path=self.db_path,
             )
+
+    def test_create_and_update_require_current_individual_assignees(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                ("ha-member-1", "member-one"),
+            )
+
+        with self.assertRaisesRegex(ValueError, "current household member"):
+            create_task(
+                {
+                    "title": "Unknown assignee",
+                    "assignment_scope": "individual",
+                    "assignee_ha_user_id": "unknown",
+                },
+                db_path=self.db_path,
+            )
+        task_id = create_task(
+            {
+                "title": "Assigned task",
+                "assignment_scope": "individual",
+                "assignee_ha_user_id": "ha-member-1",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+
+        with self.assertRaisesRegex(ValueError, "current household member"):
+            update_task(
+                task_id,
+                {"assignee_ha_user_id": "unknown"},
+                db_path=self.db_path,
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual(row, ("individual", "ha-member-1"))
+
+    def test_changing_assignment_scope_clears_the_individual_assignee(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                ("ha-member-1", "member-one"),
+            )
+        task_id = create_task(
+            {
+                "title": "Shared transition",
+                "assignment_scope": "individual",
+                "assignee_ha_user_id": "ha-member-1",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+
+        update_task(
+            task_id,
+            {"assignment_scope": "shared"},
+            db_path=self.db_path,
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            assignment = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id "
+                "FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual(assignment, ("shared", None))
+
+    def test_invalid_assignment_and_schedule_updates_are_atomic(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                ("ha-member-1", "member-one"),
+            )
+        task_id = create_task(
+            {
+                "title": "Atomic update",
+                "assignment_scope": "individual",
+                "assignee_ha_user_id": "ha-member-1",
+                "due_date": "2026-06-27",
+            },
+            db_path=self.db_path,
+        )["created_id"]
+
+        with self.assertRaisesRegex(ValueError, "only individual tasks"):
+            update_task(
+                task_id,
+                {
+                    "title": "Must remain unchanged",
+                    "assignment_scope": "shared",
+                    "assignee_ha_user_id": "ha-member-1",
+                },
+                db_path=self.db_path,
+            )
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            update_task(
+                task_id,
+                {
+                    "title": "Must remain unchanged",
+                    "start_due_date": "2026-06-28",
+                },
+                db_path=self.db_path,
+            )
+
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT title, assignment_scope, assignee_ha_user_id, due_date "
+                "FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual(
+            row,
+            ("Atomic update", "individual", "ha-member-1", "2026-06-27"),
+        )
+
+    def test_storage_operations_report_invalid_dates_and_missing_tasks(self):
+        with self.assertRaisesRegex(ValueError, "valid ISO date"):
+            list_due("not-a-date", db_path=self.db_path)
+        with self.assertRaisesRegex(ValueError, "task does not exist"):
+            get_task_history(999, db_path=self.db_path)
+        with self.assertRaisesRegex(ValueError, "task does not exist"):
+            delete_task(999, db_path=self.db_path)
 
     def test_migration_preserves_rows_and_backfills_assignment_scope(self):
         fd, legacy_db_path = tempfile.mkstemp(suffix=".sqlite")

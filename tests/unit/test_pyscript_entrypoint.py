@@ -2,6 +2,7 @@ import builtins
 import importlib
 import importlib.util
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -181,6 +182,238 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                 created_ids[("shared", None)],
             },
         )
+
+    def test_assistant_services_share_panel_tasks_and_redact_home_assistant_ids(self):
+        created = self.module.todo_create_task(
+            title="Cross-interface task",
+            assignment_scope="individual",
+            assignee_username="member-one",
+            due_date="2026-06-27",
+            context=self.caller_context,
+        )
+        self.assertEqual(created["status"], "ok")
+        task_id = created["data"]["task_id"]
+        self.assertNotIn("ha-member-1", repr(created))
+        self.assertNotIn("ha_user_id", repr(created))
+
+        panel_due = self.call_as_member("list_due", {"date": "2026-06-27"})
+        self.assertEqual(
+            [item["task_id"] for item in panel_due["occurrences"]],
+            [task_id],
+        )
+        self.assertNotIn("ha-member-1", repr(panel_due))
+        self.assertNotIn("assignee_ha_user_id", repr(panel_due))
+
+        assistant_members = self.module.todo_list_household_members(
+            context=self.caller_context
+        )
+        assistant_due = self.module.todo_get_due_tasks(
+            "2026-06-27",
+            context=self.caller_context,
+        )
+        assistant_search = self.module.todo_search_tasks(
+            query="Cross-interface",
+            context=self.caller_context,
+        )
+        self.assertEqual(assistant_members["data"]["members"], [
+            {"username": "member-one"}
+        ])
+        self.assertEqual(
+            assistant_due["data"]["occurrences"][0]["task_id"],
+            task_id,
+        )
+        self.assertEqual(
+            assistant_search["data"]["tasks"][0]["task_id"],
+            task_id,
+        )
+
+        updated = self.module.todo_update_task(
+            task_id=task_id,
+            description="Updated through assistant",
+            context=self.caller_context,
+        )
+        self.assertEqual(updated["status"], "ok")
+        completed = self.module.todo_complete_task(
+            task_id=task_id,
+            due_date="2026-06-27",
+            context=self.caller_context,
+        )
+        self.assertEqual(completed["status"], "ok")
+        history = self.module.todo_get_task_history(
+            task_id=task_id,
+            context=self.caller_context,
+        )
+        self.assertEqual(history["status"], "ok")
+        self.assertEqual(history["data"]["total"], 1)
+
+        doomed = self.module.todo_create_task(
+            title="Delete through assistant",
+            context=self.caller_context,
+        )
+        deleted = self.module.todo_delete_task(
+            task_id=doomed["data"]["task_id"],
+            confirmed=True,
+            context=self.caller_context,
+        )
+        self.assertEqual(deleted["status"], "ok")
+        for result in (
+            assistant_members,
+            assistant_due,
+            assistant_search,
+            updated,
+            completed,
+            history,
+            deleted,
+        ):
+            self.assertNotIn("ha-member-1", repr(result))
+            self.assertNotIn("assignee_ha_user_id", repr(result))
+
+    def test_all_named_assistant_services_require_injected_member_context(self):
+        calls = (
+            lambda: self.module.todo_list_household_members(),
+            lambda: self.module.todo_search_tasks(query="task"),
+            lambda: self.module.todo_create_task(title="task"),
+            lambda: self.module.todo_get_due_tasks("2026-06-27"),
+            lambda: self.module.todo_complete_task(1, "2026-06-27"),
+            lambda: self.module.todo_delete_task(1, confirmed=True),
+            lambda: self.module.todo_get_task_history(1),
+            lambda: self.module.todo_update_task(1, title="updated"),
+            lambda: self.module.todo_skip_occurrence(1, "2026-06-27"),
+        )
+        for call in calls:
+            with self.subTest(call=call):
+                result = call()
+                self.assertEqual(result["status"], "error")
+                self.assertIn("authenticated household member", result["error"])
+
+        nonmember = SimpleNamespace(user_id="not-a-member")
+        rejected = self.module.todo_create_task(
+            title="Must not be created",
+            context=nonmember,
+        )
+        self.assertEqual(rejected["status"], "error")
+        with sqlite3.connect(self.db_path) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_invalid_assistant_schedule_returns_error_without_partial_write(self):
+        rejected = self.module.todo_create_task(
+            title="Invalid schedule",
+            due_date="2026-06-27",
+            start_due_date="2026-06-28",
+            end_due_date="2026-06-29",
+            context=self.caller_context,
+        )
+        self.assertEqual(rejected["status"], "error")
+        with sqlite3.connect(self.db_path) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_assistant_update_converts_and_clears_recurrence_atomically(self):
+        created = self.module.todo_create_task(
+            title="Convert recurrence",
+            due_date="2026-06-27",
+            assignment_scope="individual",
+            assignee_username="member-one",
+            context=self.caller_context,
+        )
+        task_id = created["data"]["task_id"]
+
+        recurring = self.module.todo_update_task(
+            task_id=task_id,
+            recurrence_interval_days=7,
+            context=self.caller_context,
+        )
+        self.assertEqual(recurring["status"], "ok", recurring)
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT due_date, start_due_date, recurrence_rule "
+                "FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual(
+            row,
+            (
+                None,
+                "2026-06-27",
+                '{"interval_days": 7, "mode": "fixed_interval"}',
+            ),
+        )
+
+        cleared = self.module.todo_update_task(
+            task_id=task_id,
+            clear_recurrence=True,
+            context=self.caller_context,
+        )
+        self.assertEqual(cleared["status"], "ok", cleared)
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT due_date, start_due_date, recurrence_rule "
+                "FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        self.assertEqual(row, ("2026-06-27", None, None))
+
+    def test_panel_dispatcher_calls_reusable_operations_without_assistant_wrappers(self):
+        with patch.object(
+            self.module,
+            "todo_create_task",
+            side_effect=AssertionError("assistant adapter must not be used"),
+        ) as assistant_create:
+            created = self.call_as_member(
+                "create_task",
+                {
+                    "task": {
+                        "title": "Panel operation coverage",
+                        "assignment_scope": "individual",
+                        "assignee_ha_user_id": "ha-member-1",
+                        "due_date": "2026-06-27",
+                    },
+                },
+            )
+        assistant_create.assert_not_called()
+        task_id = created["created_id"]
+
+        members = self.call_as_member("list_users")
+        tasks = self.call_as_member("list_tasks", {"query": "Panel operation"})
+        search = self.call_as_member("search_tasks", {"query": "Panel operation"})
+        due = self.call_as_member("list_due", {"date": "2026-06-27"})
+        self.assertEqual(members["users"][0]["username"], "member-one")
+        self.assertEqual(tasks["tasks"][0]["task_id"], task_id)
+        self.assertEqual(search["tasks"][0]["task_id"], task_id)
+        self.assertEqual(due["occurrences"][0]["task_id"], task_id)
+
+        updated = self.call_as_member(
+            "update_task",
+            {"task_id": task_id, "fields": {"description": "changed"}},
+        )
+        self.assertEqual(updated["updated_id"], task_id)
+        completed = self.call_as_member(
+            "complete_occurrence",
+            {"task_id": task_id, "due_date": "2026-06-27"},
+        )
+        self.assertEqual(completed["completed"]["task_id"], task_id)
+        history = self.call_as_member("get_task_history", {"task_id": task_id})
+        self.assertEqual(history["total"], 1)
+
+        deletable = self.call_as_member(
+            "create_task",
+            {"task": {"title": "Delete via panel"}},
+        )
+        deleted = self.call_as_member(
+            "delete_task",
+            {"task_id": deletable["created_id"]},
+        )
+        self.assertEqual(deleted["deleted_id"], deletable["created_id"])
+        for result in (members, tasks, search, due, updated, completed, history):
+            self.assertNotIn("ha-member-1", repr(result))
+            self.assertNotIn("assignee_ha_user_id", repr(result))
+
+        with self.assertRaisesRegex(RuntimeError, "not available yet"):
+            self.call_as_member(
+                "skip_occurrence",
+                {"task_id": task_id, "due_date": "2026-06-27"},
+            )
 
 
 if __name__ == "__main__":

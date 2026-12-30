@@ -179,6 +179,93 @@ class TestAssistantActionMigration(unittest.TestCase):
             },
         )
 
+    def test_cross_interface_operation_cases_preserve_state_and_private_ids(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+
+        with self.subTest(case_id="AS-01/SCH-01"):
+            created = create_assistant_task(
+                {
+                    "title": "Cross-interface parity",
+                    "assignment_scope": "individual",
+                    "assignee_username": "alex",
+                    "due_date": "2026-12-29",
+                },
+                self.db_path,
+            )
+            self.assertEqual(created["status"], "ok", created)
+            task_id = created["data"]["task_id"]
+            self.assertNotIn("ha-alex", repr(created))
+            panel_due = shared_tasks.list_due(
+                "2026-12-29",
+                db_path=self.db_path,
+                caller_ha_user_id="ha-alex",
+            )
+            self.assertEqual(
+                [item["task_id"] for item in panel_due["occurrences"]],
+                [task_id],
+            )
+
+        with self.subTest(case_id="UPD-01/SRCH-01/PRIV-01"):
+            panel_update = shared_tasks.update_task(
+                task_id,
+                {"description": "changed through panel"},
+                db_path=self.db_path,
+            )
+            self.assertEqual(panel_update["updated_id"], task_id)
+            assistant_search = search_assistant_tasks(
+                {"query": "Cross-interface parity"},
+                self.db_path,
+            )
+            self.assertEqual(assistant_search["status"], "ok")
+            self.assertEqual(
+                assistant_search["data"]["tasks"][0]["description"],
+                "changed through panel",
+            )
+            self.assertNotIn("ha-alex", repr(assistant_search))
+
+        with self.subTest(case_id="UPD-04"):
+            rejected_update = update_assistant_task(
+                {
+                    "task_id": task_id,
+                    "title": "Must remain unchanged",
+                    "start_due_date": "2026-12-30",
+                    "end_due_date": "2026-12-28",
+                },
+                self.db_path,
+            )
+            self.assertEqual(rejected_update["status"], "error")
+            with sqlite3.connect(self.db_path) as conn:
+                title = conn.execute(
+                    "SELECT title FROM tasks WHERE id = ?",
+                    (task_id,),
+                ).fetchone()[0]
+            self.assertEqual(title, "Cross-interface parity")
+
+        with self.subTest(case_id="CMP-01/HIST-01"):
+            completed = complete_assistant_task(
+                task_id,
+                "2026-12-29",
+                self.db_path,
+            )
+            self.assertEqual(completed["status"], "ok", completed)
+            panel_history = shared_tasks.get_task_history(
+                task_id,
+                db_path=self.db_path,
+            )
+            self.assertEqual(panel_history["total"], 1)
+
+        with self.subTest(case_id="DEL-01"):
+            deleted = delete_assistant_task(task_id, True, self.db_path)
+            self.assertEqual(deleted["status"], "ok", deleted)
+            with sqlite3.connect(self.db_path) as conn:
+                remaining = conn.execute(
+                    "SELECT COUNT(*) FROM tasks WHERE id = ?",
+                    (task_id,),
+                ).fetchone()[0]
+            self.assertEqual(remaining, 0)
+
     def test_list_due_includes_assignment_scope(self):
         run_migrations(self.db_path)
         task = create_task(

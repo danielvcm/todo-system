@@ -1,17 +1,25 @@
 from typing import Optional
 import logging
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 try:
     from ._utils import DatabaseConnection, safe_json_loads
-    from .recurrence import expand, parse_recurrence
+    from .recurrence import (
+        expand,
+        next_after_completion_due_date,
+        parse_recurrence,
+    )
 
     log = logging.getLogger(__name__)
 except (ImportError, SystemError):
     log = logging.getLogger(__name__)
     from todo_system._utils import DatabaseConnection, safe_json_loads
-    from todo_system.recurrence import expand, parse_recurrence
+    from todo_system.recurrence import (
+        expand,
+        next_after_completion_due_date,
+        parse_recurrence,
+    )
 
 
 def _validate_dates(task: dict) -> None:
@@ -51,6 +59,11 @@ def _validate_schedule(task: dict) -> dict | None:
         end = datetime.fromisoformat(task["end_due_date"]).date()
         if start > end:
             raise ValueError("start_due_date must be <= end_due_date")
+    if has_recurrence and recurrence_rule.get("until") and start_date:
+        start = date.fromisoformat(task["start_due_date"])
+        until = date.fromisoformat(recurrence_rule["until"])
+        if until < start:
+            raise ValueError("recurrence until must be on or after start_due_date")
     return recurrence_rule
 
 
@@ -60,9 +73,15 @@ def create_task(
     caller_ha_user_id: Optional[str] = None,
 ) -> dict:
     """Insert a new task with basic validation and return created record."""
-    if not task.get("title"):
+    if not isinstance(task, dict):
+        raise ValueError("task must be an object")
+    if not isinstance(task.get("title"), str) or not task["title"].strip():
         raise ValueError("title is required")
     task = dict(task)
+    task["title"] = task["title"].strip()
+    for key in ("due_date", "start_due_date", "end_due_date"):
+        if task.get(key) == "":
+            task[key] = None
     assignment_scope = task.get("assignment_scope")
     assignee_ha_user_id = task.get("assignee_ha_user_id")
     if assignment_scope is None:
@@ -73,7 +92,14 @@ def create_task(
         raise ValueError("invalid assignment_scope")
     if assignment_scope == "individual" and not assignee_ha_user_id:
         raise ValueError("individual tasks require an assignee")
-    if assignment_scope != "individual":
+    if assignment_scope != "individual" and assignee_ha_user_id:
+        raise ValueError("only individual tasks may have an assignee")
+    if assignment_scope == "individual":
+        from .users_utils import is_current_member
+
+        if not is_current_member(assignee_ha_user_id, db_path=db_path):
+            raise ValueError("assignee must be a current household member")
+    else:
         assignee_ha_user_id = None
     task["assignment_scope"] = assignment_scope
     task["assignee_ha_user_id"] = assignee_ha_user_id
@@ -114,71 +140,178 @@ def update_task(
     if not task_id:
         raise ValueError("task_id required")
     fields = dict(fields)
-    assignment_fields = {"assignment_scope", "assignee_ha_user_id"}
-    if assignment_fields.intersection(fields):
-        with DatabaseConnection(db_path) as conn:
-            current = conn.execute(
-                "SELECT assignment_scope, assignee_ha_user_id "
-                "FROM tasks WHERE id = ?",
-                (task_id,),
-            ).fetchone()
-        if current is None:
-            raise ValueError("task does not exist")
-        current_scope, current_assignee = current
-        assignment_scope = fields.get("assignment_scope", current_scope)
-        assignee_ha_user_id = fields.get(
-            "assignee_ha_user_id", current_assignee
-        )
-        if assignment_scope not in ("individual", "shared", "unassigned"):
-            raise ValueError("invalid assignment_scope")
-        if assignment_scope == "individual":
-            if not assignee_ha_user_id:
-                raise ValueError("individual tasks require an assignee")
-        else:
-            assignee_ha_user_id = None
-        fields["assignment_scope"] = assignment_scope
-        fields["assignee_ha_user_id"] = assignee_ha_user_id
-    schedule_fields = {"due_date", "start_due_date", "end_due_date", "recurrence_rule"}
-    serialized_fields = dict(fields)
-    normalized_rule = None
-    if schedule_fields.intersection(fields):
-        with DatabaseConnection(db_path) as conn:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT due_date, start_due_date, end_due_date, recurrence_rule FROM tasks WHERE id = ?",
-                (task_id,),
-            )
-            current = cur.fetchone()
-        if current:
-            schedule = dict(zip(
-                ("due_date", "start_due_date", "end_due_date", "recurrence_rule"),
-                current,
-            ))
-            schedule.update({key: fields[key] for key in schedule_fields if key in fields})
-        else:
-            schedule = {key: fields.get(key) for key in schedule_fields}
-        normalized_rule = _validate_schedule(schedule)
-        if "recurrence_rule" in fields and normalized_rule is not None:
-            serialized_fields["recurrence_rule"] = json.dumps(normalized_rule)
-            fields["recurrence_rule"] = normalized_rule
+    allowed_fields = {
+        "title",
+        "description",
+        "assignment_scope",
+        "assignee_ha_user_id",
+        "due_date",
+        "start_due_date",
+        "end_due_date",
+        "recurrence_rule",
+        "meta",
+    }
+    unknown_fields = set(fields) - allowed_fields
+    if unknown_fields:
+        raise ValueError(f"unsupported update field: {sorted(unknown_fields)[0]}")
+    if not fields:
+        raise ValueError("at least one update field is required")
+    for key in ("due_date", "start_due_date", "end_due_date"):
+        if fields.get(key) == "":
+            fields[key] = None
+    if "title" in fields and (
+        not isinstance(fields["title"], str) or not fields["title"].strip()
+    ):
+        raise ValueError("title must be a non-empty string")
+    if "description" in fields and fields["description"] is not None and not isinstance(
+        fields["description"], str
+    ):
+        raise ValueError("description must be text")
 
-    cols = []
-    vals = []
-    for k, v in serialized_fields.items():
-        cols.append(f"{k} = ?")
-        if k == "meta":
-            vals.append(json.dumps(v) if v is not None else None)
-        else:
-            vals.append(v)
-    vals.append(task_id)
-    sql = f"UPDATE tasks SET {', '.join(cols)} WHERE id = ?"
     with DatabaseConnection(db_path) as conn:
-        cur = conn.cursor()
-        cur.execute(sql, tuple(vals))
+        current_row = conn.execute(
+            "SELECT title, description, assignment_scope, assignee_ha_user_id, "
+            "due_date, start_due_date, end_due_date, recurrence_rule, meta "
+            "FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if current_row is None:
+            raise ValueError("task does not exist")
+        current_fields = dict(zip(
+            (
+                "title",
+                "description",
+                "assignment_scope",
+                "assignee_ha_user_id",
+                "due_date",
+                "start_due_date",
+                "end_due_date",
+                "recurrence_rule",
+                "meta",
+            ),
+            current_row,
+        ))
+        updated_fields = {**current_fields, **fields}
+
+        assignment_fields = {"assignment_scope", "assignee_ha_user_id"}
+        if assignment_fields.intersection(fields):
+            scope = fields.get(
+                "assignment_scope",
+                "individual" if fields.get("assignee_ha_user_id") else current_fields["assignment_scope"],
+            )
+            assignee_was_supplied = "assignee_ha_user_id" in fields
+            assignee = fields.get("assignee_ha_user_id")
+            if not assignee_was_supplied and scope == current_fields["assignment_scope"]:
+                assignee = current_fields["assignee_ha_user_id"]
+            if scope not in ("individual", "shared", "unassigned"):
+                raise ValueError("invalid assignment_scope")
+            if scope == "individual":
+                if not assignee:
+                    raise ValueError("individual tasks require an assignee")
+                from .users_utils import is_current_member
+
+                if not is_current_member(assignee, db_path=db_path):
+                    raise ValueError("assignee must be a current household member")
+            elif assignee_was_supplied and assignee:
+                raise ValueError("only individual tasks may have an assignee")
+            else:
+                assignee = None
+            updated_fields["assignment_scope"] = scope
+            updated_fields["assignee_ha_user_id"] = assignee
+
+        schedule_fields = {
+            "due_date",
+            "start_due_date",
+            "end_due_date",
+            "recurrence_rule",
+        }
+        normalized_rule = _validate_schedule(updated_fields)
+        if "recurrence_rule" in fields:
+            updated_fields["recurrence_rule"] = (
+                json.dumps(normalized_rule) if normalized_rule else None
+            )
+            fields["recurrence_rule"] = normalized_rule
+        elif schedule_fields.intersection(fields) and normalized_rule is not None:
+            updated_fields["recurrence_rule"] = json.dumps(normalized_rule)
+
+        persisted_fields = {
+            key: value
+            for key, value in updated_fields.items()
+            if key in fields
+            or key in ("assignment_scope", "assignee_ha_user_id")
+            and assignment_fields.intersection(fields)
+            or key == "recurrence_rule"
+            and schedule_fields.intersection(fields)
+            and normalized_rule is not None
+        }
+        if "title" in persisted_fields:
+            persisted_fields["title"] = persisted_fields["title"].strip()
+            fields["title"] = persisted_fields["title"]
+        columns = ", ".join(f"{key} = ?" for key in persisted_fields)
+        values = [
+            json.dumps(value) if key == "meta" and value is not None else value
+            for key, value in persisted_fields.items()
+        ]
+        conn.execute(
+            f"UPDATE tasks SET {columns} WHERE id = ?",
+            (*values, task_id),
+        )
         conn.commit()
-    if "recurrence_rule" in fields and normalized_rule is not None:
-        fields["recurrence_rule"] = normalized_rule
     return {"updated_id": task_id, "fields": fields}
+
+
+def next_pending_recurrence_date(
+    task_id: int,
+    db_path: Optional[str] = None,
+) -> str:
+    """Return the next unresolved date when converting a recurrence to one-time."""
+    with DatabaseConnection(db_path) as conn:
+        task_row = conn.execute(
+            "SELECT start_due_date, recurrence_rule FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if task_row is None:
+            raise ValueError("task does not exist")
+        completed_rows = conn.execute(
+            "SELECT due_date, completed_at FROM occurrences "
+            "WHERE task_id = ? AND completed_at IS NOT NULL",
+            (task_id,),
+        ).fetchall()
+    start_date, recurrence_value = task_row
+    rule = parse_recurrence(recurrence_value)
+    if rule is None or not start_date:
+        raise ValueError("task does not have a recurrence")
+    completed_dates = {due_date for due_date, _ in completed_rows}
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    if rule["mode"] == "after_completion":
+        candidate_value = next_after_completion_due_date({
+            "start_due_date": start_date,
+            "recurrence_rule": rule,
+            "_completion_dates": [
+                completed_at or due_date
+                for due_date, completed_at in completed_rows
+            ],
+        })
+        if candidate_value is None:
+            raise ValueError("unable to determine the next recurrence date")
+        candidate = date.fromisoformat(candidate_value)
+    else:
+        interval = rule.get("interval_days")
+        if interval is None and rule.get("freq") == "daily":
+            interval = rule.get("interval")
+        if type(interval) is not int or interval <= 0:
+            raise ValueError("unable to determine the next recurrence date")
+        candidate = date.fromisoformat(start_date)
+    interval = rule.get("interval_days")
+    if interval is None and rule.get("freq") == "daily":
+        interval = rule.get("interval")
+    if type(interval) is not int or interval <= 0:
+        raise ValueError("unable to determine the next recurrence date")
+    while candidate.isoformat() in completed_dates:
+        candidate += timedelta(days=interval)
+    if until is not None and candidate > until:
+        raise ValueError("recurrence has no pending occurrence")
+    return candidate.isoformat()
 
 
 def delete_task(
@@ -191,6 +324,8 @@ def delete_task(
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
         cur.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        if cur.rowcount == 0:
+            raise ValueError("task does not exist")
         conn.commit()
     return {"deleted_id": task_id}
 
@@ -213,6 +348,11 @@ def complete_occurrence(
 
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
+        if conn.execute(
+            "SELECT 1 FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone() is None:
+            raise ValueError("task does not exist")
         # check if occurrence exists
         cur.execute(
             "SELECT id, completed_at FROM occurrences WHERE task_id = ? AND due_date = ?",
@@ -276,6 +416,9 @@ def list_due(
     Result format: {"date": date, "occurrences": [ ... ]}
     Each occurrence: {"occurrence_id": int|None, "task_id": int, "due_date": date, "completed_at": str|None, "task": {...}}
     """
+    if not isinstance(date, str):
+        raise ValueError("date must be a valid ISO date")
+    _validate_dates({"due_date": date})
     occurrences_out = []
     seen = set()
     with DatabaseConnection(db_path) as conn:
@@ -391,8 +534,8 @@ def list_due(
                                 "task": task_for_response,
                             })
                         continue
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("stored due interval contains invalid dates") from exc
 
             # recurrence rules
             if task.get("recurrence_rule"):
@@ -409,8 +552,8 @@ def list_due(
                                 "completed_at": None,
                                 "task": task_for_response,
                             })
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("task has an invalid recurrence rule") from exc
     log.debug(
         f"list_due for date={date} returned {len(occurrences_out)} occurrences")
     log.debug(f"list_due occurrences: {occurrences_out}")
@@ -428,10 +571,15 @@ def get_task_history(
     if not task_id:
         raise ValueError("task_id required")
     if limit <= 0:
-        limit = 50
+        raise ValueError("limit must be a positive integer")
+    if offset < 0:
+        raise ValueError("offset must be a non-negative integer")
 
     with DatabaseConnection(db_path) as conn:
         cur = conn.cursor()
+        cur.execute("SELECT 1 FROM tasks WHERE id = ?", (task_id,))
+        if cur.fetchone() is None:
+            raise ValueError("task does not exist")
         # fetch completed occurrences
         cur.execute(
             "SELECT id, task_id, due_date, completed_at FROM occurrences WHERE task_id = ? AND completed_at IS NOT NULL ORDER BY due_date DESC LIMIT ? OFFSET ?",

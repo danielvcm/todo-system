@@ -29,13 +29,13 @@
 ### Tests for User Story 1
 
 - [ ] T003 [P] [US1] Add paired integration cases for every applicable assignment, schedule, completion, skip, update, deletion, search/list, history, and PRIV-01 case ID in the `spec.md` cross-interface test matrix; compare normalized outcomes and verify rejected mutations leave data unchanged in `tests/integration/test_assistant_actions.py`.
-- [ ] T004 [P] [US1] Add canonical-entrypoint tests for `pyscript.handle_request`, all eight existing named assistant services plus `todo_skip_occurrence`, direct panel invocation of every reusable operation, missing/non-member callers, forged request identities, raw-ID redaction across member/task/due/search/list/completion/history/skip results, and explicit errors in `tests/unit/test_pyscript_entrypoint.py`.
+- [X] T004 [P] [US1] Add canonical-entrypoint tests for `pyscript.handle_request`, all eight existing named assistant services plus `todo_skip_occurrence`, direct panel invocation of every reusable operation, missing/non-member callers, forged request identities, raw-ID redaction across member/task/due/search/list/completion/history/skip results, and explicit errors in `tests/unit/test_pyscript_entrypoint.py`.
 
 ### Implementation for User Story 1
 
-- [ ] T005 [US1] Implement or extract shared create/update validation, schedule validation, and persistence operations with explicit database-path parameters in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py`.
-- [ ] T006 [US1] Consolidate the panel dispatcher and all eight existing direct top-level assistant service functions into `ha/pyscript/todo_services.py`, add a direct top-level `todo_skip_occurrence` service, preserve existing names/contracts, and pass authenticated context plus the resolved `todo_system.config.DB_PATH` explicitly to storage helpers.
-- [ ] T007 [US1] Ensure adapter errors preserve invalid/unauthorized outcomes and translate shared domain results without successful-empty fallbacks in `ha/pyscript/todo_services.py`.
+- [X] T005 [US1] Implement or extract shared create/update validation, schedule validation, and persistence operations with explicit database-path parameters in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py`.
+- [X] T006 [US1] Consolidate the panel dispatcher and all eight existing direct top-level assistant service functions into `ha/pyscript/todo_services.py`, add a direct top-level `todo_skip_occurrence` service, preserve existing names/contracts, and pass authenticated context plus the resolved `todo_system.config.DB_PATH` explicitly to storage helpers.
+- [X] T007 [US1] Ensure adapter errors preserve invalid/unauthorized outcomes and translate shared domain results without successful-empty fallbacks in `ha/pyscript/todo_services.py`.
 
 **Checkpoint**: Both interfaces can create, update, and retrieve the same tasks, and invalid requests fail without partial writes.
 
