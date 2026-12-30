@@ -84,15 +84,28 @@ def create_task(
             task[key] = None
     assignment_scope = task.get("assignment_scope")
     assignee_ha_user_id = task.get("assignee_ha_user_id")
+    assignee_username = task.pop("assignee_username", None)
+    if assignee_username is not None:
+        if assignee_ha_user_id:
+            raise ValueError("provide assignee_username or assignee_ha_user_id, not both")
+        if assignment_scope not in (None, "individual"):
+            raise ValueError("only individual tasks may have an assignee")
+        from .users_utils import resolve_current_member
+
+        member = resolve_current_member(assignee_username, db_path=db_path)
+        assignee_ha_user_id = member["ha_user_id"]
+        task["assignee_username"] = member["username"]
     if assignment_scope is None:
         assignment_scope = (
-            "individual" if assignee_ha_user_id else "unassigned"
+            "individual" if assignee_ha_user_id or assignee_username is not None else "unassigned"
         )
     if assignment_scope not in ("individual", "shared", "unassigned"):
         raise ValueError("invalid assignment_scope")
     if assignment_scope == "individual" and not assignee_ha_user_id:
         raise ValueError("individual tasks require an assignee")
-    if assignment_scope != "individual" and assignee_ha_user_id:
+    if assignment_scope != "individual" and (
+        assignee_ha_user_id or assignee_username is not None
+    ):
         raise ValueError("only individual tasks may have an assignee")
     if assignment_scope == "individual":
         from .users_utils import is_current_member
@@ -152,6 +165,18 @@ def update_task(
         "meta",
     }
     unknown_fields = set(fields) - allowed_fields
+    assignee_username = fields.pop("assignee_username", None)
+    if assignee_username is not None:
+        if "assignee_ha_user_id" in fields:
+            raise ValueError("provide assignee_username or assignee_ha_user_id, not both")
+        if fields.get("assignment_scope") not in (None, "individual"):
+            raise ValueError("only individual tasks may have an assignee")
+        from .users_utils import resolve_current_member
+
+        member = resolve_current_member(assignee_username, db_path=db_path)
+        fields["assignment_scope"] = "individual"
+        fields["assignee_ha_user_id"] = member["ha_user_id"]
+        unknown_fields = set(fields) - allowed_fields
     if unknown_fields:
         raise ValueError(f"unsupported update field: {sorted(unknown_fields)[0]}")
     if not fields:
@@ -257,7 +282,10 @@ def update_task(
             (*values, task_id),
         )
         conn.commit()
-    return {"updated_id": task_id, "fields": fields}
+    result = {"updated_id": task_id, "fields": fields}
+    if assignee_username is not None:
+        result["assignee_username"] = member["username"]
+    return result
 
 
 def next_pending_recurrence_date(

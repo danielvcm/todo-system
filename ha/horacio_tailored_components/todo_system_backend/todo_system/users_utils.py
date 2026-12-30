@@ -67,6 +67,17 @@ def get_user_by_username(
     return {"ha_user_id": rows[0][0], "username": rows[0][1]}
 
 
+def resolve_current_member(
+    username: str,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Resolve one readable current-member name or reject the assignment."""
+    member = get_user_by_username(username, db_path=db_path)
+    if member is None:
+        raise ValueError("assignee must be a current household member")
+    return member
+
+
 def is_current_member(
     ha_user_id: str,
     db_path: Optional[str] = None,

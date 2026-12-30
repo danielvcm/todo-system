@@ -138,6 +138,35 @@ def _assistant_usernames(path: str) -> dict[str, str]:
     }
 
 
+def _panel_project_task(task: dict, usernames: dict[str, str]) -> dict:
+    projected = dict(task)
+    scope = projected.get("assignment_scope") or "unassigned"
+    projected["assignment_scope"] = scope
+    if scope == "shared":
+        projected["assignee_usernames"] = sorted(
+            set(usernames.values()), key=str.casefold
+        )
+    elif scope == "individual":
+        name = usernames.get(projected.get("assignee_ha_user_id"))
+        projected["assignee_username"] = name
+    return projected
+
+
+def _panel_project_due(result: dict, path: str) -> dict:
+    usernames = _assistant_usernames(path)
+    projected = dict(result)
+    projected["occurrences"] = [
+        {
+            **occurrence,
+            "task": _panel_project_task(occurrence["task"], usernames)
+            if occurrence.get("task")
+            else None,
+        }
+        for occurrence in result["occurrences"]
+    ]
+    return projected
+
+
 def _assistant_occurrence_response(occurrence: dict, usernames: dict[str, str]) -> dict:
     task = occurrence.get("task") or {}
     scope = task.get("assignment_scope") or "unassigned"
@@ -722,17 +751,22 @@ def handle_request(action: str, params: dict, context=None) -> dict:
     try:
         caller_ha_user_id = _resolve_caller_ha_user_id(context, path)
         if action == "list_due":
-            return _redact_home_assistant_ids(list_due(
+            return _redact_home_assistant_ids(_panel_project_due(list_due(
                 params.get("date"),
                 db_path=path,
                 caller_ha_user_id=caller_ha_user_id,
-            ))
+            ), path))
         if action == "create_task":
-            return _redact_home_assistant_ids(create_task(
+            result = create_task(
                 params.get("task") or {},
                 db_path=path,
                 caller_ha_user_id=caller_ha_user_id,
-            ))
+            )
+            result["task"] = _panel_project_task(
+                result["task"],
+                _assistant_usernames(path),
+            )
+            return _redact_home_assistant_ids(result)
         if action == "update_task":
             return _redact_home_assistant_ids(update_task(
                 params.get("task_id"),

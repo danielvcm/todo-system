@@ -11,7 +11,9 @@ interface OccurrenceItem {
   task?: {
     id?: number;
     title?: string;
-    assignee_ha_user_id?: string;
+    assignment_scope?: 'individual' | 'shared' | 'unassigned';
+    assignee_username?: string | null;
+    assignee_usernames?: string[];
     recurrence_rule?: string | Record<string, unknown> | null;
   };
 }
@@ -63,7 +65,8 @@ function DueList() {
         <OccurrenceRow
           key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
           title={item.task?.title ?? 'Untitled'}
-          assignee={item.task?.assignee_ha_user_id}
+          assignee={item.task?.assignee_username ?? undefined}
+          assignmentScope={item.task?.assignment_scope}
           dueLabel={item.due_date ? `Due ${item.due_date}` : undefined}
           recurrence={Boolean(item.task?.recurrence_rule)}
           completed={Boolean(item.completed_at)}

@@ -47,14 +47,14 @@
 
 ### Tests for User Story 2
 
-- [ ] T008 [P] [US2] Add backend and paired panel/assistant cases for assignment matrix IDs AS-01 through AS-06 and assignment-related PRIV-01 results: current-member name resolution, shared scope applying to every member with readable names in `assignee_usernames`, individual visibility, shared visibility exactly once per member, unassigned omission, and unchanged state on invalid assignment in `tests/integration/test_assistant_actions.py`.
-- [ ] T009 [P] [US2] Add panel tests for current-member selection, all three assignment scopes, readable assignment labels, and shared-task presentation in `frontend/src/pages/CreateTask.test.tsx`, `frontend/src/components/DueList.test.tsx`, and `frontend/src/components/OccurrenceRow.test.tsx`.
+- [X] T008 [P] [US2] Add backend and paired panel/assistant cases for assignment matrix IDs AS-01 through AS-06 and assignment-related PRIV-01 results: current-member name resolution, shared scope applying to every member with readable names in `assignee_usernames`, individual visibility, shared visibility exactly once per member, unassigned omission, and unchanged state on invalid assignment in `tests/integration/test_assistant_actions.py`.
+- [X] T009 [P] [US2] Add panel tests for current-member selection, all three assignment scopes, readable assignment labels, and shared-task presentation in `frontend/src/pages/CreateTask.test.tsx`, `frontend/src/components/DueList.test.tsx`, and `frontend/src/components/OccurrenceRow.test.tsx`.
 
 ### Implementation for User Story 2
 
-- [ ] T010 [US2] Implement current-member name resolution, individual/shared/unassigned persistence, and scope-aware personal due filtering in `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`.
-- [ ] T011 [US2] Update the task-creation form and Home Assistant connector to load current members, select an assignee by readable name, and submit individual/shared/unassigned scope in `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts`.
-- [ ] T012 [US2] Display assignment scope and clearly label shared tasks in due/task results in `frontend/src/pages/DueToday.tsx`, `frontend/src/components/DueList.tsx`, and `frontend/src/components/OccurrenceRow.tsx`.
+- [X] T010 [US2] Implement current-member name resolution, individual/shared/unassigned persistence, and scope-aware personal due filtering in `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py`.
+- [X] T011 [US2] Update the task-creation form and Home Assistant connector to load current members, select an assignee by readable name, and submit individual/shared/unassigned scope in `frontend/src/pages/CreateTask.tsx` and `frontend/src/services/haConnector.ts`.
+- [X] T012 [US2] Display assignment scope and clearly label shared tasks in due/task results in `frontend/src/pages/DueToday.tsx`, `frontend/src/components/DueList.tsx`, and `frontend/src/components/OccurrenceRow.tsx`.
 
 **Checkpoint**: Individual work is visible only to its assignee, shared work appears once for each current member, and unassigned work remains manageable but is omitted from personal due lists.
 

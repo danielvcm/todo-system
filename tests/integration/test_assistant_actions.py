@@ -406,6 +406,114 @@ class TestAssistantActionMigration(unittest.TestCase):
         self.assertEqual(results[4]["data"]["start_due_date"], "2026-12-22")
         self.assertEqual(results[4]["data"]["end_due_date"], "2026-12-24")
 
+    def test_backend_resolves_readable_assignment_and_rejects_unknown_member_atomically(self):
+        run_migrations(self.db_path)
+        create_user("ha-alex", "alex", db_path=self.db_path)
+        create_user("ha-sam", "sam", db_path=self.db_path)
+
+        individual = shared_tasks.create_task(
+            {
+                "title": "Readable assignment",
+                "assignment_scope": "individual",
+                "assignee_username": "sam",
+                "due_date": "2026-12-22",
+            },
+            db_path=self.db_path,
+        )
+        shared = shared_tasks.create_task(
+            {"title": "Household assignment", "assignment_scope": "shared"},
+            db_path=self.db_path,
+        )
+        unassigned = shared_tasks.create_task(
+            {"title": "No assignment", "assignment_scope": "unassigned"},
+            db_path=self.db_path,
+        )
+
+        with sqlite3.connect(self.db_path) as conn:
+            assignments = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id FROM tasks "
+                "WHERE id IN (?, ?, ?) ORDER BY id",
+                (
+                    individual["created_id"],
+                    shared["created_id"],
+                    unassigned["created_id"],
+                ),
+            ).fetchall()
+            before_invalid = conn.execute(
+                "SELECT COUNT(*) FROM tasks"
+            ).fetchone()[0]
+
+        self.assertEqual(
+            assignments,
+            [
+                ("individual", "ha-sam"),
+                ("shared", None),
+                ("unassigned", None),
+            ],
+        )
+        self.assertEqual(individual["task"]["assignee_username"], "sam")
+        reassigned = shared_tasks.create_task(
+            {"title": "Assignment update"},
+            db_path=self.db_path,
+        )
+        updated = shared_tasks.update_task(
+            reassigned["created_id"],
+            {"assignee_username": "sam"},
+            db_path=self.db_path,
+        )
+        self.assertEqual(updated["assignee_username"], "sam")
+        with sqlite3.connect(self.db_path) as conn:
+            updated_assignment = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id FROM tasks "
+                "WHERE id = ?",
+                (reassigned["created_id"],),
+            ).fetchone()
+            before_invalid = conn.execute(
+                "SELECT COUNT(*) FROM tasks"
+            ).fetchone()[0]
+        self.assertEqual(updated_assignment, ("individual", "ha-sam"))
+
+        with self.assertRaisesRegex(ValueError, "current household member"):
+            shared_tasks.create_task(
+                {
+                    "title": "Invalid assignment",
+                    "assignment_scope": "individual",
+                    "assignee_username": "not-a-member",
+                },
+                db_path=self.db_path,
+            )
+        with self.assertRaisesRegex(ValueError, "only individual tasks"):
+            shared_tasks.create_task(
+                {
+                    "title": "Conflicting assignment",
+                    "assignment_scope": "shared",
+                    "assignee_username": "sam",
+                },
+                db_path=self.db_path,
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            after_invalid = conn.execute(
+                "SELECT COUNT(*) FROM tasks"
+            ).fetchone()[0]
+        self.assertEqual(after_invalid, before_invalid)
+
+        with self.assertRaisesRegex(ValueError, "current household member"):
+            shared_tasks.update_task(
+                reassigned["created_id"],
+                {"title": "Must remain unchanged", "assignee_username": "missing"},
+                db_path=self.db_path,
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            unchanged = conn.execute(
+                "SELECT title, assignment_scope, assignee_ha_user_id FROM tasks "
+                "WHERE id = ?",
+                (reassigned["created_id"],),
+            ).fetchone()
+        self.assertEqual(
+            unchanged,
+            ("Assignment update", "individual", "ha-sam"),
+        )
+
     def test_completion_without_date_uses_stored_one_time_due_date(self):
         task_due_date = (
             datetime.now().astimezone().date() - timedelta(days=3)

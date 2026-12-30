@@ -70,7 +70,9 @@ export interface ListTasksResult extends ServiceResult {
 }
 
 export interface ListUsersResult extends ServiceResult {
-  users: Array<Record<string, unknown>>;
+  users: Array<{
+    username: string | null;
+  }>;
 }
 
 export interface CreateUserResult extends ServiceResult {

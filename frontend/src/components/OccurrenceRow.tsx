@@ -4,6 +4,7 @@ import { messages } from '../i18n/en';
 export interface OccurrenceRowProps {
   title: string;
   assignee?: string;
+  assignmentScope?: 'individual' | 'shared' | 'unassigned';
   dueLabel?: string;
   recurrence?: boolean;
   completed?: boolean;
@@ -14,6 +15,7 @@ export interface OccurrenceRowProps {
 function OccurrenceRow({
   title,
   assignee,
+  assignmentScope,
   dueLabel,
   recurrence = false,
   completed = false,
@@ -27,7 +29,13 @@ function OccurrenceRow({
           <h3>{title}</h3>
           {completed ? <span className="pill">Completed</span> : null}
         </div>
-        {assignee ? <p className="meta">{messages.assignee}: {assignee}</p> : null}
+        {assignmentScope === 'shared' ? (
+          <p className="meta">{messages.sharedTask}</p>
+        ) : assignmentScope === 'unassigned' ? (
+          <p className="meta">{messages.unassigned}</p>
+        ) : assignee ? (
+          <p className="meta">{messages.assignedTo}: {assignee}</p>
+        ) : null}
         {dueLabel ? <p className="meta">{dueLabel}</p> : null}
         {recurrence ? <p className="meta">{messages.recurrence}</p> : null}
         {children}

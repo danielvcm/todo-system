@@ -1,16 +1,43 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { messages } from '../i18n/en';
 import { request } from '../services/haConnector';
 
 function CreateTask() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [members, setMembers] = useState<string[]>([]);
+  const [assignmentScope, setAssignmentScope] = useState('unassigned');
   const [assignee, setAssignee] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [recurrence, setRecurrence] = useState('');
+  const [membersError, setMembersError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    request('list_users')
+      .then((response) => {
+        if (!isMounted) {
+          return;
+        }
+        const names = response.users
+          .map((member) => member.username)
+          .filter((name): name is string => typeof name === 'string' && name.trim().length > 0);
+        setMembers(names);
+      })
+      .catch((err: Error) => {
+        if (isMounted) {
+          setMembersError(err.message || messages.error);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const isValid = useMemo(() => {
     const hasOneDate = Boolean(startDate) !== Boolean(endDate);
@@ -18,8 +45,9 @@ function CreateTask() {
       ? Boolean(startDate) && !endDate
       : !hasOneDate && (!startDate || !endDate || endDate >= startDate);
     return title.trim().length > 0
+      && (assignmentScope !== 'individual' || Boolean(assignee))
       && scheduleIsValid;
-  }, [title, startDate, endDate, recurrence]);
+  }, [title, assignmentScope, assignee, startDate, endDate, recurrence]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -33,8 +61,11 @@ function CreateTask() {
       const task: Record<string, unknown> = {
         title,
         description,
-        assignee_ha_user_id: assignee || undefined
+        assignment_scope: assignmentScope
       };
+      if (assignmentScope === 'individual') {
+        task.assignee_username = assignee;
+      }
       if (recurrence) {
         const recurrenceRule: Record<string, unknown> = { freq: recurrence, interval: 1 };
         if (recurrence === 'weekly') {
@@ -71,9 +102,31 @@ function CreateTask() {
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} />
           </label>
           <label className="input-group">
-            <span>{messages.assigneeLabel}</span>
-            <input value={assignee} onChange={(event) => setAssignee(event.target.value)} placeholder="1" />
+            <span>{messages.assignmentScopeLabel}</span>
+            <select
+              value={assignmentScope}
+              onChange={(event) => {
+                setAssignmentScope(event.target.value);
+                setAssignee('');
+              }}
+            >
+              <option value="individual">{messages.individualScope}</option>
+              <option value="shared">{messages.sharedScope}</option>
+              <option value="unassigned">{messages.unassignedScope}</option>
+            </select>
           </label>
+          {assignmentScope === 'individual' ? (
+            <label className="input-group">
+              <span>{messages.assigneeLabel}</span>
+              <select value={assignee} onChange={(event) => setAssignee(event.target.value)} required>
+                <option value="">Select a household member</option>
+                {members.map((member) => (
+                  <option key={member} value={member}>{member}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {membersError ? <p className="error">{membersError}</p> : null}
           <div className="date-grid">
             <label className="input-group">
               <span>{messages.startDateLabel}</span>

@@ -27,7 +27,8 @@ describe('DueList', () => {
         task: {
           id: 3,
           title: 'Wash dishes',
-          assignee_ha_user_id: 'ha-user-1'
+          assignment_scope: 'individual',
+          assignee_username: 'Alex'
         }
       }]
     });
@@ -35,6 +36,29 @@ describe('DueList', () => {
     render(<DueList />);
 
     expect(await screen.findByRole('heading', { name: 'Wash dishes' })).toBeInTheDocument();
+    expect(screen.getByText('Assigned to: Alex')).toBeInTheDocument();
     expect(screen.getByText('Due 2026-06-27')).toBeInTheDocument();
+  });
+
+  it('clearly labels a shared household task', async () => {
+    vi.mocked(haConnector.request).mockResolvedValue({
+      date: '2026-06-27',
+      occurrences: [{
+        occurrence_id: null,
+        task_id: 4,
+        due_date: '2026-06-27',
+        completed_at: null,
+        task: {
+          id: 4,
+          title: 'Clean shared room',
+          assignment_scope: 'shared',
+          assignee_usernames: ['Alex', 'Sam']
+        }
+      }]
+    });
+
+    render(<DueList />);
+
+    expect(await screen.findByText('Shared with household')).toBeInTheDocument();
   });
 });

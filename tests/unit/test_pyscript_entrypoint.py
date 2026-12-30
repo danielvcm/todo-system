@@ -127,7 +127,14 @@ class TestPyscriptEntryPoint(unittest.TestCase):
         )
 
     def test_handle_request_uses_synchronized_context_not_request_identity(self):
-        with patch.object(self.module, "create_task", return_value={"created_id": 7}) as create:
+        with patch.object(
+            self.module,
+            "create_task",
+            return_value={
+                "created_id": 7,
+                "task": {"title": "Test", "assignment_scope": "unassigned"},
+            },
+        ) as create:
             result = self.module.handle_request(
                 "create_task",
                 {
@@ -137,7 +144,16 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                 context=self.caller_context,
             )
 
-        self.assertEqual(result, {"created_id": 7})
+        self.assertEqual(
+            result,
+            {
+                "created_id": 7,
+                "task": {
+                    "title": "Test",
+                    "assignment_scope": "unassigned",
+                },
+            },
+        )
         create.assert_called_once_with(
             {"title": "Test"},
             db_path=str(Path(self.db_path).resolve()),
@@ -182,6 +198,124 @@ class TestPyscriptEntryPoint(unittest.TestCase):
                 created_ids[("shared", None)],
             },
         )
+
+    def test_assignment_scopes_resolve_names_and_match_assistant_due_visibility(self):
+        second_context = SimpleNamespace(user_id="ha-member-2")
+        with self.module.DatabaseConnection(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                ("ha-member-2", "member-two"),
+            )
+            conn.commit()
+
+        created = {}
+        creation_results = {}
+        for scope, username in (
+            ("individual", "member-two"),
+            ("shared", None),
+            ("unassigned", None),
+        ):
+            result = self.call_as_member(
+                "create_task",
+                {
+                    "task": {
+                        "title": f"{scope} task",
+                        "assignment_scope": scope,
+                        "assignee_username": username,
+                        "due_date": "2026-06-27",
+                    }
+                },
+            )
+            created[scope] = result["created_id"]
+            creation_results[scope] = result
+
+        self.assertEqual(
+            creation_results["individual"]["task"]["assignee_username"],
+            "member-two",
+        )
+        self.assertEqual(
+            creation_results["shared"]["task"]["assignee_usernames"],
+            ["member-one", "member-two"],
+        )
+        for result in creation_results.values():
+            self.assertNotIn("ha-member-", repr(result))
+
+        with self.module.DatabaseConnection(self.db_path) as conn:
+            stored = conn.execute(
+                "SELECT assignment_scope, assignee_ha_user_id FROM tasks "
+                "WHERE id IN (?, ?, ?) ORDER BY id",
+                (created["individual"], created["shared"], created["unassigned"]),
+            ).fetchall()
+        self.assertEqual(
+            stored,
+            [
+                ("individual", "ha-member-2"),
+                ("shared", None),
+                ("unassigned", None),
+            ],
+        )
+
+        for context, expected in (
+            (
+                self.caller_context,
+                {created["shared"]},
+            ),
+            (
+                second_context,
+                {created["individual"], created["shared"]},
+            ),
+        ):
+            with self.subTest(member=context.user_id):
+                panel = self.module.handle_request(
+                    "list_due",
+                    {"date": "2026-06-27"},
+                    context=context,
+                )
+                assistant = self.module.todo_get_due_tasks(
+                    "2026-06-27",
+                    context=context,
+                )
+                panel_ids = [item["task_id"] for item in panel["occurrences"]]
+                assistant_ids = [
+                    item["task_id"]
+                    for item in assistant["data"]["occurrences"]
+                ]
+                self.assertEqual(set(panel_ids), expected)
+                self.assertEqual(len(panel_ids), len(expected))
+                self.assertEqual(set(assistant_ids), expected)
+                self.assertEqual(len(assistant_ids), len(expected))
+                shared_panel_task = next(
+                    item["task"]
+                    for item in panel["occurrences"]
+                    if item["task_id"] == created["shared"]
+                )
+                shared_assistant_task = next(
+                    item
+                    for item in assistant["data"]["occurrences"]
+                    if item["task_id"] == created["shared"]
+                )
+                self.assertEqual(
+                    shared_panel_task["assignment_scope"],
+                    "shared",
+                )
+                self.assertEqual(
+                    shared_assistant_task["assignee_usernames"],
+                    ["member-one", "member-two"],
+                )
+                self.assertNotIn("ha-member-2", repr(panel))
+                self.assertNotIn("ha-member-2", repr(assistant))
+
+        with self.assertRaisesRegex(RuntimeError, "current household member"):
+            self.call_as_member(
+                "create_task",
+                {
+                    "task": {
+                        "title": "Invalid assignee",
+                        "assignment_scope": "individual",
+                        "assignee_username": "missing-member",
+                    }
+                },
+            )
 
     def test_assistant_services_share_panel_tasks_and_redact_home_assistant_ids(self):
         created = self.module.todo_create_task(
