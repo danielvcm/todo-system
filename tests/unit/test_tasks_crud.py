@@ -113,6 +113,23 @@ class TestTasksCRUD(unittest.TestCase):
             ).fetchone()
         self.assertEqual((due_date, start_date), ("2026-06-27", None))
 
+    def test_create_rejects_recurrence_until_before_start_date(self):
+        with self.assertRaisesRegex(ValueError, "on or after start_due_date"):
+            create_task(
+                {
+                    "title": "Invalid recurrence cutoff",
+                    "start_due_date": "2026-06-30",
+                    "recurrence_rule": {
+                        "interval_days": 7,
+                        "until": "2026-06-29",
+                    },
+                },
+                db_path=self.db_path,
+            )
+        with sqlite3.connect(self.db_path) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        self.assertEqual(count, 0)
+
     def test_create_rejects_non_calendar_date_values(self):
         with self.assertRaises(ValueError):
             create_task(

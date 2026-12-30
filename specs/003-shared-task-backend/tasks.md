@@ -28,8 +28,8 @@
 
 ### Tests for User Story 1
 
-- [ ] T003 [P] [US1] Add paired integration cases for every applicable assignment, schedule, completion, skip, update, deletion, search/list, history, and PRIV-01 case ID in the `spec.md` cross-interface test matrix; compare normalized outcomes and verify rejected mutations leave data unchanged in `tests/integration/test_assistant_actions.py`.
-- [X] T004 [P] [US1] Add canonical-entrypoint tests for `pyscript.handle_request`, all eight existing named assistant services plus `todo_skip_occurrence`, direct panel invocation of every reusable operation, missing/non-member callers, forged request identities, raw-ID redaction across member/task/due/search/list/completion/history/skip results, and explicit errors in `tests/unit/test_pyscript_entrypoint.py`.
+- [X] T003 [P] [US1] Add paired integration cases for the US1 matrix subset expressible through both public adapters: SCH-01, SCH-02, and SCH-09 through SCH-12, CMP-01, UPD-01, UPD-02, and UPD-04. Compare normalized panel/assistant outcomes and verify rejected schedule mutations leave persisted task data unchanged in `tests/integration/test_assistant_actions.py`. Validate SCH-13 at the shared-backend level in `tests/unit/test_tasks_crud.py` because the existing assistant service contract does not expose an `until` input.
+- [X] T004 [P] [US1] Add canonical-entrypoint tests for `pyscript.handle_request`, all eight existing named assistant services plus registration/authentication of `todo_skip_occurrence`, direct panel invocation of the reusable operations available in US1, missing/non-member callers, forged request identities, raw-ID redaction across currently implemented member/task/due/search/list/completion/history results, and explicit errors in `tests/unit/test_pyscript_entrypoint.py`. Successful skip-result parity and redaction are covered with the skip implementation in T015.
 
 ### Implementation for User Story 1
 
@@ -47,7 +47,7 @@
 
 ### Tests for User Story 2
 
-- [ ] T008 [P] [US2] Add backend and cross-interface cases for member-name resolution, shared scope applying to every current member with all readable names in `assignee_usernames`, individual visibility, shared visibility exactly once per member, unassigned omission, and invalid assignment cases AS-01 through AS-06 in `tests/integration/test_assistant_actions.py`.
+- [ ] T008 [P] [US2] Add backend and paired panel/assistant cases for assignment matrix IDs AS-01 through AS-06 and assignment-related PRIV-01 results: current-member name resolution, shared scope applying to every member with readable names in `assignee_usernames`, individual visibility, shared visibility exactly once per member, unassigned omission, and unchanged state on invalid assignment in `tests/integration/test_assistant_actions.py`.
 - [ ] T009 [P] [US2] Add panel tests for current-member selection, all three assignment scopes, readable assignment labels, and shared-task presentation in `frontend/src/pages/CreateTask.test.tsx`, `frontend/src/components/DueList.test.tsx`, and `frontend/src/components/OccurrenceRow.test.tsx`.
 
 ### Implementation for User Story 2
@@ -67,8 +67,8 @@
 ### Tests for User Story 3
 
 - [ ] T013 [P] [US3] Add panel end-to-end journeys with two household-member contexts: verify individual/shared/unassigned visibility and shared completion attribution; leave a recurring occurrence overdue, skip it, and verify the next scheduled occurrence and readable state through the panel in `tests/e2e/due-today.spec.ts`.
-- [ ] T014 [P] [US3] Add recurrence tests covering at least five successive eligible dates per supported recurrence pattern, inclusive windows and `until`, an unresolved final occurrence remaining actionable after `until`, no recurrence beyond the cutoff, skipped calendar dates/ordinals, empty periods, open overdue occurrences, and fixed/after-completion progression after resolution, including nearest-weekend examples and following-weekend ties, in `tests/unit/test_recurrence.py`.
-- [ ] T015 [P] [US3] Add completion, skip, and history tests for interval-wide closure, authenticated actor attribution, repeated/concurrent completion preserving the first record, in-window/overdue skip eligibility, future/non-recurring/completed/already-skipped rejection, skipping the final occurrence after `until` with no next occurrence, persisted state, raw-ID redaction, legacy unknown actors, and cross-interface retrieval in `tests/unit/test_complete_occurrence.py` and `tests/integration/test_assistant_actions.py`.
+- [ ] T014 [P] [US3] Add recurrence tests for schedule matrix IDs SCH-03 through SCH-08 and SCH-14 through SCH-15: cover at least five successive eligible dates per supported pattern, exercise inclusive windows and `until`, keep an unresolved final occurrence actionable, stop generating beyond the cutoff, skip missing calendar dates/ordinals and empty periods, retain open overdue occurrences, and verify fixed/after-completion progression after resolution, including nearest-weekend examples and following-weekend ties, in `tests/unit/test_recurrence.py`.
+- [ ] T015 [P] [US3] Add paired integration cases for completion matrix IDs CMP-02 through CMP-04, skip IDs SKIP-01 through SKIP-11, history IDs HIST-01 through HIST-02, SCH-15 assistant `recurrence_until` parity, and their PRIV-01 results. Cover interval-wide closure, authenticated actor attribution, repeated/concurrent completion preserving the first record, in-window/overdue skip eligibility and rejection without mutation, skip progression and final-`until` behavior, assistant creation/update with an inclusive cutoff, omission preserving an existing cutoff, explicit cutoff clearing, readable/unknown history actors, and normalized cross-interface outcomes; add focused unit coverage in `tests/unit/test_complete_occurrence.py` and paired cases in `tests/integration/test_assistant_actions.py`.
 
 ### Implementation for User Story 3
 
@@ -77,6 +77,7 @@
 - [ ] T018 [US3] Make occurrence completion preserve the first timestamp and authenticated actor on repeat/race, and project history actors to readable member names or unknown for legacy records in `ha/horacio_tailored_components/todo_system_backend/todo_system/tasks_utils.py` and `ha/horacio_tailored_components/todo_system_backend/todo_system/users_utils.py`.
 - [ ] T019 [US3] Verify every storage call made by both service surfaces receives the resolved canonical database path, and add regression coverage using only temporary paths in `ha/pyscript/todo_services.py` and `tests/unit/test_pyscript_entrypoint.py`.
 - [ ] T020 [US3] Add the panel `skip_occurrence` action and user control plus the assistant `todo_skip_occurrence` tool/service definition, preserving authenticated caller context and showing the next scheduled date or that the recurrence has ended in `frontend/src/services/haConnector.ts`, the due-task UI, `ha/assistant_actions.yaml`, and the assistant contract.
+- [ ] T032 [US3] Add optional `recurrence_until` inputs to assistant task creation and update in `ha/pyscript/todo_services.py` and `ha/assistant_actions.yaml`, mapping the date into the shared recurrence rule and preserving existing calls: omission means no cutoff on create and leaves an existing cutoff unchanged on update; a blank value clears only the cutoff. Validate the date and schedule with shared backend rules, and update `specs/002-assistant-task-actions/contracts/assistant-actions.md`, `specs/003-shared-task-backend/contracts/shared-task-operations.md`, and `specs/003-shared-task-backend/quickstart.md`.
 
 **Checkpoint**: Either interface observes the same open/overdue, completed, or skipped occurrence; missed recurrence windows persist until resolved, and explicit skip advances consistently.
 
@@ -88,7 +89,7 @@
 
 ### Tests for User Story 4
 
-- [ ] T021 [P] [US4] Add tests proving member lookup, search/list, create, due retrieval, completion, skip, update, deletion, and history invoke reusable operations directly from the panel adapter and preserve explicit results/errors in `tests/unit/test_pyscript_entrypoint.py` and `tests/integration/test_assistant_actions.py`.
+- [ ] T021 [P] [US4] Add reusable-operation and paired integration coverage for deletion IDs DEL-01 through DEL-02, search/list IDs SRCH-01 through SRCH-04, and history ID HIST-03, including the related PRIV-01 search/list/history results. Prove member lookup, search/list, create, due retrieval, completion, skip, update, deletion, and history invoke reusable operations directly from the panel adapter and preserve explicit results/errors in `tests/unit/test_pyscript_entrypoint.py` and `tests/integration/test_assistant_actions.py`.
 - [ ] T022 [P] [US4] Update deployment assertions to require the single canonical service entrypoint/backend and reject legacy package copies or database-path changes in `tests/unit/test_assistant_actions.py`.
 
 ### Implementation for User Story 4
@@ -149,6 +150,7 @@
 
 - Write and run the story tests before implementation; verify the new cases fail for the missing behavior.
 - Complete backend domain operations before dependent adapter/UI integration.
+- In US3, implement T032 only after T015's assistant `recurrence_until` parity tests and T020, because T020 and T032 modify the assistant action YAML and contract files.
 - Do not retire legacy callers, entrypoints, or packages until service compatibility and rollback readiness have been verified.
 - Implement and validate the operational contract against a temporary database before enabling the configured notification service in a deployment.
 
@@ -156,7 +158,7 @@
 
 - T003 and T004 can be authored in parallel because they target separate integration and unit test files.
 - In US2, T008 and T009 can be authored in parallel; UI implementation follows the assignment behavior and connector contract.
-- In US3, T013, T014, and T015 can be authored in parallel because the end-to-end, recurrence, and completion tests target separate files; T017 depends on the window semantics from T016.
+- In US3, T013, T014, and T015 can be authored in parallel because the end-to-end, recurrence, and integration tests target separate files; T017 depends on the window semantics from T016. T032 follows T015 and T020; it must not run in parallel with T020 because both modify the assistant action YAML and contract.
 - In US4, T021 and T022 can be authored in parallel. Documentation task T027 can proceed alongside T024 after the staged deployment sequence is agreed, but T025 must wait for migrated callers and verified compatibility.
 - In US5, T028 and T030 can be authored in parallel because tests and documentation target separate files; T029 follows the test contract.
 

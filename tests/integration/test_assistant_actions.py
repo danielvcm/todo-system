@@ -1,8 +1,14 @@
+import builtins
+import importlib
+import importlib.util
 import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ha.pyscripts.todo_db import run_migrations
@@ -22,6 +28,16 @@ from ha.pyscripts.assistant_actions import (
     search_assistant_tasks,
     update_assistant_task,
 )
+
+ROOT = Path(__file__).resolve().parents[2]
+CANONICAL_BACKEND_PATH = ROOT / "ha" / "horacio_tailored_components" / "todo_system_backend"
+CANONICAL_ENTRYPOINT_PATH = ROOT / "ha" / "pyscript" / "todo_services.py"
+
+
+def _identity_service(function=None, **_kwargs):
+    if function is None:
+        return lambda decorated: decorated
+    return function
 
 
 class TestAssistantActionMigration(unittest.TestCase):
@@ -876,6 +892,351 @@ class TestAssistantActionMigration(unittest.TestCase):
         )
         self.assertTrue(
             all(item["task_id"] == first_id for item in page_one["data"]["occurrences"])
+        )
+
+
+class TestUs1CanonicalCrossInterfaceParity(unittest.TestCase):
+    def setUp(self):
+        backend_dir = str(CANONICAL_BACKEND_PATH)
+        self.added_backend_path = backend_dir not in sys.path
+        if self.added_backend_path:
+            sys.path.insert(0, backend_dir)
+
+        self.db_paths = {}
+        self.modules = {}
+        for surface in ("panel", "assistant"):
+            fd, db_path = tempfile.mkstemp(suffix=f"-{surface}.sqlite")
+            os.close(fd)
+            self.db_paths[surface] = db_path
+            config = importlib.import_module("todo_system.config")
+            module_spec = importlib.util.spec_from_file_location(
+                f"todo_services_t003_{id(self)}_{surface}",
+                CANONICAL_ENTRYPOINT_PATH,
+            )
+            module = importlib.util.module_from_spec(module_spec)
+            with (
+                patch.object(builtins, "service", _identity_service, create=True),
+                patch.object(config, "DB_PATH", Path(db_path)),
+            ):
+                module_spec.loader.exec_module(module)
+            module.DB_PATH = Path(db_path)
+            module.run_migrations(db_path)
+            with module.DatabaseConnection(db_path) as conn:
+                conn.executemany(
+                    "INSERT INTO users(ha_user_id, username) VALUES (?, ?)",
+                    [
+                        ("ha-member-1", "member-one"),
+                        ("ha-member-2", "member-two"),
+                    ],
+                )
+                conn.commit()
+            self.modules[surface] = module
+
+        self.caller = SimpleNamespace(user_id="ha-member-1")
+
+    def tearDown(self):
+        for db_path in self.db_paths.values():
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(db_path + suffix)
+                except FileNotFoundError:
+                    pass
+        if self.added_backend_path:
+            sys.path.remove(str(CANONICAL_BACKEND_PATH))
+
+    def _panel_call(self, action, params):
+        module = self.modules["panel"]
+        module.DB_PATH = Path(self.db_paths["panel"])
+        return module.handle_request(
+            action,
+            params,
+            context=self.caller,
+        )
+
+    def _assistant_create(self, title, schedule):
+        module = self.modules["assistant"]
+        module.DB_PATH = Path(self.db_paths["assistant"])
+        return module.todo_create_task(
+            title=title,
+            assignment_scope="individual",
+            assignee_username="member-one",
+            **schedule,
+            context=self.caller,
+        )
+
+    def _panel_task(self, title, schedule):
+        return self._panel_call(
+            "create_task",
+            {
+                "task": {
+                    "title": title,
+                    "assignment_scope": "individual",
+                    "assignee_ha_user_id": "ha-member-1",
+                    **schedule,
+                }
+            },
+        )
+
+    def _task_row(self, surface, task_id):
+        with sqlite3.connect(self.db_paths[surface]) as conn:
+            return conn.execute(
+                "SELECT title, description, assignment_scope, "
+                "assignee_ha_user_id, due_date, start_due_date, end_due_date, "
+                "recurrence_rule FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+
+    def _assert_invalid_create(self, case_id, panel_schedule, assistant_schedule):
+        with self.subTest(case_id=case_id):
+            panel_count_before = self._task_count("panel")
+            assistant_count_before = self._task_count("assistant")
+            with self.assertRaises(RuntimeError):
+                self._panel_task(f"invalid-{case_id}", panel_schedule)
+            assistant_result = self._assistant_create(
+                f"invalid-{case_id}",
+                assistant_schedule,
+            )
+            self.assertEqual(assistant_result["status"], "error")
+            self.assertEqual(self._task_count("panel"), panel_count_before)
+            self.assertEqual(self._task_count("assistant"), assistant_count_before)
+
+    def _task_count(self, surface):
+        with sqlite3.connect(self.db_paths[surface]) as conn:
+            return conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+
+    def test_schedule_matrix_create_and_cross_read(self):
+        valid_cases = (
+            (
+                "SCH-01",
+                {"due_date": "2026-06-30"},
+                "2026-06-30",
+            ),
+            (
+                "SCH-02",
+                {
+                    "start_due_date": "2026-06-29",
+                    "end_due_date": "2026-07-01",
+                },
+                "2026-06-30",
+            ),
+        )
+        for case_id, schedule, query_date in valid_cases:
+            with self.subTest(case_id=case_id):
+                title = f"valid-{case_id}"
+                panel_result = self._panel_task(title, schedule)
+                assistant_result = self._assistant_create(title, schedule)
+                self.assertEqual(assistant_result["status"], "ok", assistant_result)
+                panel_id = panel_result["created_id"]
+                assistant_id = assistant_result["data"]["task_id"]
+                self.assertEqual(panel_id, assistant_id)
+                self.assertEqual(
+                    self._task_row("panel", panel_id),
+                    self._task_row("assistant", assistant_id),
+                )
+                self.assertNotIn("ha-member-1", repr(panel_result))
+                self.assertNotIn("ha-member-1", repr(assistant_result))
+
+                assistant_module = self.modules["assistant"]
+                assistant_module.DB_PATH = Path(self.db_paths["panel"])
+                assistant_read = assistant_module.todo_get_due_tasks(
+                    query_date,
+                    context=self.caller,
+                )
+                panel_module = self.modules["panel"]
+                panel_module.DB_PATH = Path(self.db_paths["assistant"])
+                panel_read = panel_module.handle_request(
+                    "list_due",
+                    {"date": query_date},
+                    context=self.caller,
+                )
+                assistant_items = assistant_read["data"]["occurrences"]
+                panel_items = panel_read["occurrences"]
+                self.assertEqual(
+                    [(item["task_id"], item["title"], item["due_date"]) for item in assistant_items],
+                    [(item["task_id"], item["task"]["title"], item["due_date"]) for item in panel_items],
+                )
+                self.assertTrue(any(item["task_id"] == panel_id for item in assistant_items))
+                self.assertTrue(any(item["task_id"] == assistant_id for item in panel_items))
+                self.assertNotIn("ha-member-1", repr(assistant_read))
+                self.assertNotIn("ha-member-1", repr(panel_read))
+
+    def test_invalid_schedule_matrix_is_rejected_without_writes(self):
+        invalid_cases = (
+            (
+                "SCH-09",
+                {"start_due_date": "2026-06-30"},
+                {"start_due_date": "2026-06-30"},
+            ),
+            (
+                "SCH-10",
+                {
+                    "start_due_date": "2026-07-02",
+                    "end_due_date": "2026-07-01",
+                },
+                {
+                    "start_due_date": "2026-07-02",
+                    "end_due_date": "2026-07-01",
+                },
+            ),
+            (
+                "SCH-11",
+                {
+                    "start_due_date": "2026-06-30",
+                    "recurrence_rule": "{",
+                },
+                {
+                    "start_due_date": "2026-06-30",
+                    "recurrence_interval_days": 0,
+                },
+            ),
+            (
+                "SCH-12",
+                {
+                    "start_due_date": "2026-06-30",
+                    "recurrence_rule": {"freq": "yearly", "interval": 1},
+                },
+                {
+                    "start_due_date": "2026-06-30",
+                    "recurrence_interval_days": 7,
+                    "recurrence_mode": "unsupported",
+                },
+            ),
+        )
+        for case_id, panel_schedule, assistant_schedule in invalid_cases:
+            self._assert_invalid_create(case_id, panel_schedule, assistant_schedule)
+
+    def test_completion_and_update_matrix_matches_across_interfaces(self):
+        title = "US1 shared operation task"
+        schedule = {
+            "description": "retained description",
+            "due_date": "2026-06-30",
+        }
+        panel_created = self._panel_task(title, schedule)
+        assistant_created = self._assistant_create(title, schedule)
+        self.assertEqual(assistant_created["status"], "ok", assistant_created)
+        task_id = panel_created["created_id"]
+        self.assertEqual(task_id, assistant_created["data"]["task_id"])
+
+        panel_update = self._panel_call(
+            "update_task",
+            {"task_id": task_id, "fields": {"title": "US1 updated task"}},
+        )
+        assistant_module = self.modules["assistant"]
+        assistant_module.DB_PATH = Path(self.db_paths["assistant"])
+        assistant_update = assistant_module.todo_update_task(
+            task_id=task_id,
+            title="US1 updated task",
+            context=self.caller,
+        )
+        self.assertEqual(assistant_update["status"], "ok", assistant_update)
+        self.assertEqual(
+            self._task_row("panel", task_id),
+            self._task_row("assistant", task_id),
+        )
+        self.assertEqual(self._task_row("panel", task_id)[1], "retained description")
+        self.assertEqual(panel_update["updated_id"], task_id)
+        self.assertNotIn("ha-member-1", repr(assistant_update))
+
+        panel_clear = self._panel_call(
+            "update_task",
+            {"task_id": task_id, "fields": {"due_date": None}},
+        )
+        assistant_clear = assistant_module.todo_update_task(
+            task_id=task_id,
+            due_date="",
+            context=self.caller,
+        )
+        self.assertEqual(assistant_clear["status"], "ok", assistant_clear)
+        self.assertEqual(
+            self._task_row("panel", task_id),
+            self._task_row("assistant", task_id),
+        )
+        self.assertIsNone(self._task_row("panel", task_id)[4])
+        self.assertEqual(panel_clear["updated_id"], task_id)
+
+        for surface in ("panel", "assistant"):
+            self.assertEqual(
+                self._task_row(surface, task_id)[0],
+                "US1 updated task",
+            )
+
+        panel_completion_task = self._panel_task(
+            "completion case",
+            {"due_date": "2026-06-30"},
+        )
+        assistant_completion_task = self._assistant_create(
+            "completion case",
+            {"due_date": "2026-06-30"},
+        )
+        completion_id = panel_completion_task["created_id"]
+        self.assertEqual(completion_id, assistant_completion_task["data"]["task_id"])
+
+        panel_completion = self._panel_call(
+            "complete_occurrence",
+            {"task_id": completion_id, "due_date": "2026-06-30"},
+        )
+        assistant_completion = assistant_module.todo_complete_task(
+            completion_id,
+            "2026-06-30",
+            context=self.caller,
+        )
+        self.assertEqual(assistant_completion["status"], "ok", assistant_completion)
+        self.assertEqual(panel_completion["completed"]["due_date"], "2026-06-30")
+        self.assertEqual(assistant_completion["data"]["due_date"], "2026-06-30")
+        with sqlite3.connect(self.db_paths["panel"]) as conn:
+            panel_record = conn.execute(
+                "SELECT due_date, completed_by_ha_user_id, completed_at "
+                "FROM occurrences WHERE task_id = ?",
+                (completion_id,),
+            ).fetchone()
+        with sqlite3.connect(self.db_paths["assistant"]) as conn:
+            assistant_record = conn.execute(
+                "SELECT due_date, completed_by_ha_user_id, completed_at "
+                "FROM occurrences WHERE task_id = ?",
+                (completion_id,),
+            ).fetchone()
+        self.assertEqual(panel_record[:2], assistant_record[:2])
+        self.assertEqual(panel_record[0], "2026-06-30")
+        self.assertEqual(panel_record[1], "ha-member-1")
+        self.assertTrue(panel_record[2])
+        self.assertTrue(assistant_record[2])
+        self.assertNotIn("ha-member-1", repr(panel_completion))
+        self.assertNotIn("ha-member-1", repr(assistant_completion))
+
+    def test_invalid_update_schedule_is_atomic_on_both_surfaces(self):
+        panel_created = self._panel_task(
+            "invalid update",
+            {"due_date": "2026-06-30"},
+        )
+        assistant_created = self._assistant_create(
+            "invalid update",
+            {"due_date": "2026-06-30"},
+        )
+        task_id = panel_created["created_id"]
+        self.assertEqual(task_id, assistant_created["data"]["task_id"])
+        before = {
+            surface: self._task_row(surface, task_id)
+            for surface in ("panel", "assistant")
+        }
+        with self.assertRaises(RuntimeError):
+            self._panel_call(
+                "update_task",
+                {
+                    "task_id": task_id,
+                    "fields": {"start_due_date": "2026-07-01"},
+                },
+            )
+        assistant_module = self.modules["assistant"]
+        assistant_module.DB_PATH = Path(self.db_paths["assistant"])
+        assistant_result = assistant_module.todo_update_task(
+            task_id=task_id,
+            start_due_date="2026-07-01",
+            context=self.caller,
+        )
+        self.assertEqual(assistant_result["status"], "error")
+        self.assertEqual(
+            {surface: self._task_row(surface, task_id) for surface in before},
+            before,
         )
 
 
