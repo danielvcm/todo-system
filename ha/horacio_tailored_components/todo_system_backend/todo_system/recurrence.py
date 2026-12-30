@@ -1,7 +1,8 @@
 """Recurrence rule validation and expansion utilities."""
+from calendar import monthrange
 from datetime import date, datetime, timedelta
 import json
-from typing import Any, List
+from typing import Any, Iterator, List
 
 
 def _validate_until(value: Any) -> None:
@@ -57,7 +58,15 @@ def parse_recurrence(recurrence_json: str | dict | None) -> dict | None:
         _validate_integer(parsed["interval_days"], "interval_days", 1, 2**31 - 1)
         return parsed
 
-    if set(parsed) - {"freq", "interval", "byweekday", "bymonthday", "bysetpos", "mode", "until"}:
+    if set(parsed) - {
+        "freq",
+        "interval",
+        "byweekday",
+        "bymonthday",
+        "bysetpos",
+        "mode",
+        "until",
+    }:
         raise ValueError("recurrence_rule contains unsupported fields")
     frequency = parsed.get("freq")
     if frequency not in ("daily", "weekly", "monthly"):
@@ -99,8 +108,13 @@ def parse_recurrence(recurrence_json: str | dict | None) -> dict | None:
                 if 0 in set_positions:
                     raise ValueError("bysetpos cannot be zero")
 
-    if mode == "after_completion" and frequency != "daily":
-        raise ValueError("after_completion is only supported for interval recurrences")
+    if mode == "after_completion" and not (
+        frequency == "daily"
+        or frequency == "weekly" and set(parsed.get("byweekday", [])) == {6, 7}
+    ):
+        raise ValueError(
+            "after_completion supports daily and Saturday/Sunday weekly recurrences"
+        )
     return parsed
 
 
@@ -112,22 +126,176 @@ def local_completion_date(completed_at: str) -> date:
     return parsed.date()
 
 
-def next_after_completion_due_date(task: dict) -> str | None:
-    """Return the next due date for an interval scheduled after completion."""
+def _month_at(start: date, period_index: int, interval: int) -> tuple[int, int]:
+    month_index = start.year * 12 + start.month - 1 + period_index * interval
+    return month_index // 12, month_index % 12 + 1
+
+
+def _month_matches(year: int, month: int, rule: dict) -> list[date]:
+    last_day = monthrange(year, month)[1]
+    if "bymonthday" in rule:
+        requested = rule["bymonthday"]
+        requested_days = requested if isinstance(requested, list) else [requested]
+        days = {
+            day if day > 0 else last_day + day + 1
+            for day in requested_days
+        }
+        return [
+            date(year, month, day)
+            for day in sorted(days)
+            if 1 <= day <= last_day
+        ]
+
+    matching_weekdays = [
+        date(year, month, day)
+        for day in range(1, last_day + 1)
+        if date(year, month, day).isoweekday() in rule["byweekday"]
+    ]
+    positions = rule["bysetpos"]
+    requested_positions = positions if isinstance(positions, list) else [positions]
+    selected = set()
+    for position in requested_positions:
+        index = position - 1 if position > 0 else position
+        if -len(matching_weekdays) <= index < len(matching_weekdays):
+            selected.add(matching_weekdays[index])
+    return sorted(selected)
+
+
+def _period_dates(task: dict, rule: dict, period_index: int) -> list[date]:
+    start = date.fromisoformat(task["start_due_date"])
+    if "interval_days" in rule or rule["freq"] == "daily":
+        interval = rule.get("interval_days", rule.get("interval"))
+        candidates = [start + timedelta(days=period_index * interval)]
+    elif rule["freq"] == "weekly":
+        week_start = start - timedelta(days=start.weekday())
+        period_start = week_start + timedelta(weeks=period_index * rule["interval"])
+        candidates = [
+            period_start + timedelta(days=weekday - 1)
+            for weekday in sorted(rule["byweekday"])
+        ]
+    else:
+        year, month = _month_at(start, period_index, rule["interval"])
+        candidates = _month_matches(year, month, rule)
+
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    return [
+        candidate
+        for candidate in candidates
+        if candidate >= start and (until is None or candidate <= until)
+    ]
+
+
+def _period_index_on_or_before(start: date, rule: dict, target: date) -> int:
+    if "interval_days" in rule or rule["freq"] == "daily":
+        interval = rule.get("interval_days", rule.get("interval"))
+        return (target - start).days // interval
+    if rule["freq"] == "weekly":
+        first_week = start - timedelta(days=start.weekday())
+        target_week = target - timedelta(days=target.weekday())
+        return (target_week - first_week).days // (7 * rule["interval"])
+    month_delta = (target.year - start.year) * 12 + target.month - start.month
+    return month_delta // rule["interval"]
+
+
+def recurrence_window(task: dict, target: date | str) -> tuple[date, date] | None:
+    """Return the inclusive window in the recurrence period containing target."""
     rule = parse_recurrence(task.get("recurrence_rule"))
-    start = task.get("start_due_date")
-    if not rule or rule.get("mode") != "after_completion" or not start:
+    start_value = task.get("start_due_date")
+    if rule is None or not start_value:
+        return None
+    target_date = date.fromisoformat(target) if isinstance(target, str) else target
+    start = date.fromisoformat(start_value)
+    if target_date < start:
+        return None
+    period_index = _period_index_on_or_before(start, rule, target_date)
+    dates = _period_dates(task, rule, period_index)
+    if not dates:
+        return None
+    window = (dates[0], dates[-1])
+    return window if window[0] <= target_date <= window[1] else None
+
+
+def iter_windows(task: dict, through: date | str) -> Iterator[tuple[date, date]]:
+    """Yield recurrence windows whose first date is on or before through."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start_value = task.get("start_due_date")
+    if rule is None or not start_value:
+        return
+    start = date.fromisoformat(start_value)
+    through_date = date.fromisoformat(through) if isinstance(through, str) else through
+    if through_date < start:
+        return
+    last_index = _period_index_on_or_before(start, rule, through_date)
+    for index in range(last_index + 1):
+        dates = _period_dates(task, rule, index)
+        if dates and dates[0] <= through_date:
+            yield dates[0], dates[-1]
+
+
+def next_window_after(task: dict, action_date: date | str) -> tuple[date, date] | None:
+    """Return the first fixed recurrence window starting after action_date."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start_value = task.get("start_due_date")
+    if rule is None or not start_value or rule["mode"] != "fixed_interval":
+        return None
+    start = date.fromisoformat(start_value)
+    action = date.fromisoformat(action_date) if isinstance(action_date, str) else action_date
+    if action < start:
+        first_index = 0
+    else:
+        first_index = max(0, _period_index_on_or_before(start, rule, action))
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    for index in range(first_index, first_index + 10000):
+        dates = _period_dates(task, rule, index)
+        if dates and dates[0] > action:
+            return dates[0], dates[-1]
+        if until is not None:
+            period_start = _period_dates(task, rule, index)
+            if not period_start and date.fromisoformat(start_value) > until:
+                return None
+            if dates and dates[-1] >= until:
+                return None
+            if rule["freq"] == "monthly":
+                year, month = _month_at(start, index, rule["interval"])
+                if date(year, month, 1) > until:
+                    return None
+            elif rule["freq"] == "weekly":
+                if start - timedelta(days=start.weekday()) + timedelta(
+                    weeks=index * rule["interval"]
+                ) > until:
+                    return None
+            elif start + timedelta(days=index * rule.get(
+                "interval_days", rule.get("interval")
+            )) > until:
+                return None
+    return None
+
+
+def _nearest_weekend_saturday(action: date) -> date:
+    preceding = action - timedelta(days=(action.weekday() - 5) % 7)
+    following = preceding + timedelta(days=7)
+
+    def distance(saturday: date) -> int:
+        sunday = saturday + timedelta(days=1)
+        if action < saturday:
+            return (saturday - action).days
+        if action > sunday:
+            return (action - sunday).days
+        return 0
+
+    return following if distance(following) <= distance(preceding) else preceding
+
+
+def next_after_completion_due_date(task: dict) -> str | None:
+    """Return the next due date for a supported completion-relative recurrence."""
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    start_value = task.get("start_due_date")
+    if not rule or rule.get("mode") != "after_completion" or not start_value:
         return None
 
     try:
-        start_date = date.fromisoformat(start)
+        start_date = date.fromisoformat(start_value)
     except (TypeError, ValueError):
-        return None
-
-    interval_days = rule.get("interval_days")
-    if interval_days is None and rule.get("freq") == "daily":
-        interval_days = rule.get("interval")
-    if type(interval_days) is not int or interval_days <= 0:
         return None
 
     completion_dates = []
@@ -136,46 +304,50 @@ def next_after_completion_due_date(task: dict) -> str | None:
             completion_dates.append(local_completion_date(completion))
         except (TypeError, ValueError):
             continue
+
     if not completion_dates:
-        return start_date.isoformat()
-    return (max(completion_dates) + timedelta(days=interval_days)).isoformat()
+        initial = recurrence_window(task, start_date)
+        if initial is None:
+            return None
+        next_date = initial[0]
+    elif rule.get("freq") == "daily" or "interval_days" in rule:
+        interval = rule.get("interval_days", rule.get("interval"))
+        next_date = max(completion_dates) + timedelta(days=interval)
+    else:
+        anchor = _nearest_weekend_saturday(max(completion_dates))
+        next_date = anchor + timedelta(weeks=rule["interval"])
+
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    if until is not None and next_date > until:
+        return None
+    return next_date.isoformat()
 
 
-def expand(task: dict, date: str) -> List[dict]:
-    """Return occurrences for the given ISO date string.
-
-    Supports legacy day intervals and completion-relative intervals.
-    """
-    target = datetime.fromisoformat(date).date()
-    out = []
-
-    # explicit occurrence stored on task
+def expand(task: dict, date_value: str) -> List[dict]:
+    """Return the recurrence window applicable to the given date."""
+    target = date.fromisoformat(date_value)
     if task.get("due_date"):
-        if datetime.fromisoformat(task["due_date"]).date() == target:
-            out.append({"task_id": task.get("id"), "due_date": date})
-        return out
+        if date.fromisoformat(task["due_date"]) == target:
+            return [{
+                "task_id": task.get("id"),
+                "due_date": date_value,
+                "end_date": date_value,
+            }]
+        return []
 
     rule = parse_recurrence(task.get("recurrence_rule"))
-    if not rule or "interval_days" not in rule:
-        return out
-
-    until = datetime.fromisoformat(rule["until"]).date() if rule.get("until") else None
-    if until is not None and target > until:
-        return out
-
-    start = task.get("start_due_date")
-    if not start:
-        return out
-    start_date = datetime.fromisoformat(start).date()
-
+    if rule is None:
+        return []
     if rule["mode"] == "after_completion":
-        due_date = next_after_completion_due_date(task)
-        if due_date == target.isoformat():
-            out.append({"task_id": task.get("id"), "due_date": date})
-        return out
-
-    days = (target - start_date).days
-    if days >= 0 and days % rule["interval_days"] == 0:
-        out.append({"task_id": task.get("id"), "due_date": date})
-
-    return out
+        next_due_date = next_after_completion_due_date(task)
+        if next_due_date is None:
+            return []
+        task = {**task, "start_due_date": next_due_date}
+    window = recurrence_window(task, target)
+    if window is None:
+        return []
+    return [{
+        "task_id": task.get("id"),
+        "due_date": window[0].isoformat(),
+        "end_date": window[1].isoformat(),
+    }]

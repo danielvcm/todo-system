@@ -22,11 +22,17 @@ function DueList() {
   const [items, setItems] = useState<OccurrenceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionPending, setActionPending] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [queryDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   useEffect(() => {
     let isMounted = true;
 
-    request('list_due', { date: new Date().toISOString().slice(0, 10) })
+    setLoading(true);
+    setError(null);
+    request('list_due', { date: queryDate })
       .then((response) => {
         if (!isMounted) {
           return;
@@ -45,7 +51,59 @@ function DueList() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [queryDate, reload]);
+
+  const completeOccurrence = async (item: OccurrenceItem) => {
+    if (item.task_id === undefined || !item.due_date) {
+      setError(messages.actionError);
+      return;
+    }
+    setActionPending(true);
+    setError(null);
+    try {
+      const result = await request('complete_occurrence', {
+        task_id: item.task_id,
+        due_date: item.due_date
+      });
+      setNotice(
+        result.already_completed
+          ? messages.alreadyCompleted
+          : result.completed.completed_by_username
+            ? `${messages.completed} ${messages.completedBy} ${result.completed.completed_by_username}.`
+            : messages.completed
+      );
+      setReload((value) => value + 1);
+    } catch {
+      setError(messages.actionError);
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  const skipOccurrence = async (item: OccurrenceItem) => {
+    if (item.task_id === undefined || !item.due_date) {
+      setError(messages.actionError);
+      return;
+    }
+    setActionPending(true);
+    setError(null);
+    try {
+      const result = await request('skip_occurrence', {
+        task_id: item.task_id,
+        due_date: item.due_date
+      });
+      setNotice(
+        result.next_due_date
+          ? `${messages.skippedUntil} ${result.next_due_date}`
+          : messages.recurrenceEnded
+      );
+      setReload((value) => value + 1);
+    } catch {
+      setError(messages.actionError);
+    } finally {
+      setActionPending(false);
+    }
+  };
 
   if (loading) {
     return <p className="state-card">{messages.loading}</p>;
@@ -56,24 +114,34 @@ function DueList() {
   }
 
   if (!items.length) {
-    return <p className="state-card">{messages.empty}</p>;
+    return (
+      <>
+        {notice ? <p className="state-card" role="status">{notice}</p> : null}
+        <p className="state-card">{messages.empty}</p>
+      </>
+    );
   }
 
   return (
-    <div className="list-stack" role="list">
-      {items.map((item) => (
-        <OccurrenceRow
-          key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
-          title={item.task?.title ?? 'Untitled'}
-          assignee={item.task?.assignee_username ?? undefined}
-          assignmentScope={item.task?.assignment_scope}
-          dueLabel={item.due_date ? `Due ${item.due_date}` : undefined}
-          recurrence={Boolean(item.task?.recurrence_rule)}
-          completed={Boolean(item.completed_at)}
-          onComplete={() => undefined}
-        />
-      ))}
-    </div>
+    <>
+      {notice ? <p className="state-card" role="status">{notice}</p> : null}
+      <div className="list-stack" role="list">
+        {items.map((item) => (
+          <OccurrenceRow
+            key={item.occurrence_id ?? `${item.task_id}-${item.due_date}`}
+            title={item.task?.title ?? 'Untitled'}
+            assignee={item.task?.assignee_username ?? undefined}
+            assignmentScope={item.task?.assignment_scope}
+            dueLabel={item.due_date ? `Due ${item.due_date}` : undefined}
+            recurrence={Boolean(item.task?.recurrence_rule)}
+            completed={Boolean(item.completed_at)}
+            actionPending={actionPending}
+            onComplete={() => void completeOccurrence(item)}
+            onSkip={() => void skipOccurrence(item)}
+          />
+        ))}
+      </div>
+    </>
   );
 }
 

@@ -139,6 +139,11 @@ todo_create_task:
           options:
             - fixed_interval
             - after_completion
+    recurrence_until:
+      description: Optional inclusive final scheduled date in YYYY-MM-DD format.
+      required: false
+      selector:
+        date:
   mode: queued
   sequence:
     - action: pyscript.todo_create_task
@@ -152,6 +157,7 @@ todo_create_task:
         end_due_date: "{{ end_due_date | default(none) }}"
         recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
         recurrence_mode: "{{ recurrence_mode | default(none) }}"
+        recurrence_until: "{{ recurrence_until | default(none) }}"
       response_variable: action_result
     - event: atualizar_tarefas_dashboard
     - stop: Return create result
@@ -205,6 +211,32 @@ todo_complete_task:
       response_variable: action_result
     - event: atualizar_tarefas_dashboard
     - stop: Return completion result
+      response_variable: action_result
+
+todo_skip_occurrence:
+  alias: Todo - Skip Recurring Occurrence
+  description: Skip a due or overdue recurring occurrence and advance its schedule.
+  fields:
+    task_id:
+      description: Stable task ID returned by due-task retrieval or task search.
+      required: true
+      selector:
+        number:
+          mode: box
+    due_date:
+      description: Scheduled date identifying the due occurrence to skip.
+      required: true
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_skip_occurrence
+      data:
+        task_id: "{{ task_id }}"
+        due_date: "{{ due_date }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return skip result
       response_variable: action_result
 
 todo_update_task:
@@ -280,6 +312,13 @@ todo_update_task:
           options:
             - fixed_interval
             - after_completion
+    recurrence_until:
+      description: >-
+        Optional inclusive final scheduled date in YYYY-MM-DD format. Omit to
+        preserve an existing cutoff; submit a blank value to clear it.
+      required: false
+      selector:
+        date:
     clear_recurrence:
       description: >-
         Set to true to stop recurrence. The next pending occurrence becomes a
@@ -301,6 +340,7 @@ todo_update_task:
         end_due_date: "{{ end_due_date | default(none) }}"
         recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
         recurrence_mode: "{{ recurrence_mode | default(none) }}"
+        recurrence_until: "{{ recurrence_until | default(none) }}"
         clear_recurrence: "{{ clear_recurrence | default(false) }}"
       response_variable: action_result
     - event: atualizar_tarefas_dashboard

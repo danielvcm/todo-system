@@ -7,7 +7,8 @@ export type ServiceAction =
   | 'get_task_history'
   | 'list_tasks'
   | 'list_users'
-  | 'create_user';
+  | 'create_user'
+  | 'skip_occurrence';
 
 export interface ServiceResult {
   [key: string]: unknown;
@@ -46,7 +47,18 @@ export interface CompleteOccurrenceResult extends ServiceResult {
     task_id: number;
     due_date: string;
     completed_at: string;
+    completed_by_username: string | null;
   };
+  already_completed: boolean;
+}
+
+export interface SkipOccurrenceResult extends ServiceResult {
+  skipped: {
+    task_id: number;
+    due_date: string;
+    skipped_at: string;
+  };
+  next_due_date: string | null;
 }
 
 export interface TaskHistoryResult extends ServiceResult {
@@ -87,6 +99,7 @@ export interface ServiceResultMap {
   update_task: UpdateTaskResult;
   delete_task: DeleteTaskResult;
   complete_occurrence: CompleteOccurrenceResult;
+  skip_occurrence: SkipOccurrenceResult;
   get_task_history: TaskHistoryResult;
   list_tasks: ListTasksResult;
   list_users: ListUsersResult;

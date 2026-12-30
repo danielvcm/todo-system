@@ -23,6 +23,7 @@ from todo_system.tasks_utils import (
     get_task_history,
     list_due,
     next_pending_recurrence_date,
+    skip_occurrence,
     update_task,
 )
 from todo_system.search_utils import search_tasks as shared_search_tasks
@@ -114,10 +115,12 @@ def _assistant_iso_date(value, name: str) -> str:
     return value
 
 
-def _assistant_recurrence(interval, mode):
+def _assistant_recurrence(interval, mode, until=None):
     if interval is None:
         if mode is not None:
             raise ValueError("recurrence_mode requires recurrence_interval_days")
+        if until not in (None, ""):
+            raise ValueError("recurrence_until requires a recurrence interval")
         return None
     if isinstance(interval, str) and re.fullmatch(r"[0-9]+", interval):
         interval = int(interval)
@@ -126,7 +129,10 @@ def _assistant_recurrence(interval, mode):
     recurrence_mode = mode or "fixed_interval"
     if recurrence_mode not in ("fixed_interval", "after_completion"):
         raise ValueError("recurrence_mode must be fixed_interval or after_completion")
-    return {"interval_days": interval, "mode": recurrence_mode}
+    recurrence = {"interval_days": interval, "mode": recurrence_mode}
+    if until not in (None, ""):
+        recurrence["until"] = _assistant_iso_date(until, "recurrence_until")
+    return recurrence
 
 
 def _assistant_usernames(path: str) -> dict[str, str]:
@@ -302,6 +308,7 @@ def todo_create_task(
     end_due_date: str | None = None,
     recurrence_interval_days: int | None = None,
     recurrence_mode: str | None = None,
+    recurrence_until: str | None = None,
     context=None,
 ) -> dict:
     try:
@@ -329,7 +336,7 @@ def todo_create_task(
                 set(_assistant_usernames(path).values()), key=str.casefold
             )
         recurrence = _assistant_recurrence(
-            recurrence_interval_days, recurrence_mode
+            recurrence_interval_days, recurrence_mode, recurrence_until
         )
         for name, value in (
             ("due_date", due_date),
@@ -439,6 +446,10 @@ def todo_complete_task(
                 "due_date": due_date,
                 "completed": True,
                 "completed_at": completion["completed"]["completed_at"],
+                "completed_by_username": completion["completed"][
+                    "completed_by_username"
+                ],
+                "already_completed": completion["already_completed"],
             },
         }
     except Exception as exc:
@@ -510,6 +521,7 @@ def todo_update_task(
     end_due_date: str | None = None,
     recurrence_interval_days: int | None = None,
     recurrence_mode: str | None = None,
+    recurrence_until: str | None = None,
     clear_recurrence: bool = False,
     context=None,
 ) -> dict:
@@ -567,7 +579,9 @@ def todo_update_task(
             fields["assignment_scope"] = "individual"
             fields["assignee_ha_user_id"] = member["ha_user_id"]
         if clear_recurrence and (
-            recurrence_interval_days is not None or recurrence_mode is not None
+            recurrence_interval_days is not None
+            or recurrence_mode is not None
+            or recurrence_until is not None
         ):
             raise ValueError(
                 "clear_recurrence cannot be combined with recurrence fields"
@@ -584,26 +598,47 @@ def todo_update_task(
             fields["start_due_date"] = None
             fields["end_due_date"] = None
             fields["recurrence_rule"] = None
-        elif recurrence_interval_days is not None or recurrence_mode is not None:
-            interval = recurrence_interval_days
-            mode = recurrence_mode
-            if interval is None:
-                if current_rule is None:
-                    raise ValueError(
-                        "recurrence_mode requires an existing recurrence"
+        elif (
+            recurrence_interval_days is not None
+            or recurrence_mode is not None
+            or recurrence_until is not None
+        ):
+            if recurrence_interval_days is None and current_rule is None:
+                raise ValueError("recurrence_until requires an existing recurrence")
+            if recurrence_interval_days is None and recurrence_mode is None:
+                recurrence = dict(current_rule)
+            else:
+                interval = recurrence_interval_days
+                mode = recurrence_mode
+                if interval is None:
+                    interval = current_rule.get(
+                        "interval_days", current_rule.get("interval")
                     )
-                interval = current_rule.get(
-                    "interval_days", current_rule.get("interval")
-                )
-            elif mode is None and current_rule is not None:
-                mode = current_rule.get("mode")
-            fields["recurrence_rule"] = _assistant_recurrence(interval, mode)
-            if "start_due_date" not in fields and current_start_date is None:
-                if current_due_date is not None:
-                    fields["start_due_date"] = current_due_date
+                elif mode is None and current_rule is not None:
+                    mode = current_rule.get("mode")
+                recurrence = _assistant_recurrence(interval, mode)
+                if current_rule and current_rule.get("until"):
+                    recurrence["until"] = current_rule["until"]
+            if recurrence_until is not None:
+                if recurrence_until == "":
+                    recurrence.pop("until", None)
+                else:
+                    recurrence["until"] = _assistant_iso_date(
+                        recurrence_until,
+                        "recurrence_until",
+                    )
+            recurrence = parse_recurrence(recurrence)
+            fields["recurrence_rule"] = recurrence
+            if (
+                recurrence_interval_days is not None
+                or recurrence_mode is not None
+            ):
+                if "start_due_date" not in fields and current_start_date is None:
+                    if current_due_date is not None:
+                        fields["start_due_date"] = current_due_date
+                        fields["due_date"] = None
+                elif fields.get("start_due_date") is not None:
                     fields["due_date"] = None
-            elif fields.get("start_due_date") is not None:
-                fields["due_date"] = None
         if not fields:
             raise ValueError("at least one editable field must be provided")
         updated = update_task(
@@ -671,8 +706,25 @@ def todo_skip_occurrence(
     context=None,
 ) -> dict:
     try:
-        _assistant_context(context)
-        raise ValueError("occurrence skipping is not available yet")
+        path, caller = _assistant_context(context)
+        task_id = _assistant_task_id(task_id)
+        due_date = _assistant_iso_date(due_date, "due_date")
+        result = skip_occurrence(
+            task_id,
+            due_date,
+            db_path=path,
+            caller_ha_user_id=caller,
+            action_date=datetime.now().astimezone().date().isoformat(),
+        )
+        return {
+            "status": "ok",
+            "data": {
+                "task_id": task_id,
+                "due_date": result["skipped"]["due_date"],
+                "skipped": True,
+                "next_due_date": result["next_due_date"],
+            },
+        }
     except Exception as exc:
         return _assistant_error(exc, "occurrence skip")
 
@@ -816,7 +868,13 @@ def handle_request(action: str, params: dict, context=None) -> dict:
                 db_path=path,
             ))
         if action == "skip_occurrence":
-            raise ValueError("occurrence skipping is not available yet")
+            return _redact_home_assistant_ids(skip_occurrence(
+                params.get("task_id"),
+                params.get("due_date"),
+                db_path=path,
+                caller_ha_user_id=caller_ha_user_id,
+                action_date=datetime.now().astimezone().date().isoformat(),
+            ))
         raise ValueError(f"Unknown action: {action}")
     except Exception as exc:
         log.exception("Todo action failed", extra={"action": action})

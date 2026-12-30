@@ -6,9 +6,12 @@ from datetime import date, datetime, timedelta
 try:
     from ._utils import DatabaseConnection, safe_json_loads
     from .recurrence import (
-        expand,
+        iter_windows,
+        local_completion_date,
         next_after_completion_due_date,
+        next_window_after,
         parse_recurrence,
+        recurrence_window,
     )
 
     log = logging.getLogger(__name__)
@@ -16,9 +19,12 @@ except (ImportError, SystemError):
     log = logging.getLogger(__name__)
     from todo_system._utils import DatabaseConnection, safe_json_loads
     from todo_system.recurrence import (
-        expand,
+        iter_windows,
+        local_completion_date,
         next_after_completion_due_date,
+        next_window_after,
         parse_recurrence,
+        recurrence_window,
     )
 
 
@@ -375,6 +381,7 @@ def complete_occurrence(
     now = datetime.now(timezone.utc).isoformat()
 
     with DatabaseConnection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.cursor()
         if conn.execute(
             "SELECT 1 FROM tasks WHERE id = ?",
@@ -383,20 +390,24 @@ def complete_occurrence(
             raise ValueError("task does not exist")
         # check if occurrence exists
         cur.execute(
-            "SELECT id, completed_at FROM occurrences WHERE task_id = ? AND due_date = ?",
+            "SELECT id, completed_at, data FROM occurrences "
+            "WHERE task_id = ? AND due_date = ?",
             (task_id, due_date),
         )
         row = cur.fetchone()
 
         if row:
-            occ_id = row[0]
-            cur.execute(
-                "UPDATE occurrences SET "
-                "completed_by_ha_user_id = CASE WHEN completed_at IS NULL "
-                "THEN ? ELSE completed_by_ha_user_id END, "
-                "completed_at = COALESCE(completed_at, ?) WHERE id = ?",
-                (caller_ha_user_id, now, occ_id),
-            )
+            occ_id, previous_completion, occurrence_data = row
+            metadata = safe_json_loads(occurrence_data)
+            if isinstance(metadata, dict) and metadata.get("state") == "skipped":
+                raise ValueError("occurrence has already been skipped")
+            already_completed = previous_completion is not None
+            if not already_completed:
+                cur.execute(
+                    "UPDATE occurrences SET completed_by_ha_user_id = ?, "
+                    "completed_at = ? WHERE id = ? AND completed_at IS NULL",
+                    (caller_ha_user_id, now, occ_id),
+                )
         else:
             cur.execute(
                 "INSERT INTO occurrences("
@@ -405,12 +416,17 @@ def complete_occurrence(
                 (task_id, due_date, now, caller_ha_user_id),
             )
             occ_id = cur.lastrowid
+            already_completed = False
 
         conn.commit()
 
         # fetch and return
         cur.execute(
-            "SELECT id, task_id, due_date, completed_at FROM occurrences WHERE id = ?",
+            "SELECT occurrences.id, occurrences.task_id, occurrences.due_date, "
+            "occurrences.completed_at, occurrences.completed_by_ha_user_id, "
+            "users.username FROM occurrences LEFT JOIN users "
+            "ON users.ha_user_id = occurrences.completed_by_ha_user_id "
+            "WHERE occurrences.id = ?",
             (occ_id,),
         )
         occ = cur.fetchone()
@@ -420,8 +436,129 @@ def complete_occurrence(
                 "task_id": occ[1],
                 "due_date": occ[2],
                 "completed_at": occ[3],
-            }
+                "completed_by_ha_user_id": occ[4],
+                "completed_by_username": occ[5],
+            },
+            "already_completed": already_completed,
         }
+
+
+def _occurrence_metadata(value):
+    metadata = safe_json_loads(value)
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _is_skipped(value) -> bool:
+    return _occurrence_metadata(value).get("state") == "skipped"
+
+
+def skip_occurrence(
+    task_id: int,
+    due_date: str,
+    db_path: Optional[str] = None,
+    caller_ha_user_id: Optional[str] = None,
+    action_date: Optional[str] = None,
+) -> dict:
+    """Resolve one due recurring occurrence as skipped."""
+    if not task_id:
+        raise ValueError("task_id required")
+    if not caller_ha_user_id:
+        raise ValueError("authenticated household member required")
+    _validate_dates({"due_date": due_date})
+    action = action_date or datetime.now().astimezone().date().isoformat()
+    _validate_dates({"due_date": action})
+
+    with DatabaseConnection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, title, description, assignment_scope, assignee_ha_user_id, "
+            "due_date, start_due_date, end_due_date, recurrence_rule, meta "
+            "FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError("task does not exist")
+    task = {
+        "id": row[0],
+        "title": row[1],
+        "description": row[2],
+        "assignment_scope": row[3],
+        "assignee_ha_user_id": row[4],
+        "due_date": row[5],
+        "start_due_date": row[6],
+        "end_due_date": row[7],
+        "recurrence_rule": row[8],
+        "meta": row[9],
+    }
+    rule = parse_recurrence(task.get("recurrence_rule"))
+    if rule is None:
+        raise ValueError("only recurring occurrences can be skipped")
+
+    due = list_due(action, db_path=db_path)
+    occurrence = next(
+        (
+            item for item in due["occurrences"]
+            if item["task_id"] == task_id and item["due_date"] == due_date
+        ),
+        None,
+    )
+    if occurrence is None:
+        raise ValueError("occurrence is not due or has already been resolved")
+    if occurrence.get("completed_at") is not None:
+        raise ValueError("completed occurrences cannot be skipped")
+
+    skipped_at = datetime.now().astimezone().isoformat()
+    with DatabaseConnection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT id, completed_at, data FROM occurrences "
+            "WHERE task_id = ? AND due_date = ?",
+            (task_id, due_date),
+        ).fetchone()
+        if existing and existing[1] is not None:
+            raise ValueError("completed occurrences cannot be skipped")
+        if existing and _is_skipped(existing[2]):
+            raise ValueError("occurrence has already been skipped")
+        metadata = _occurrence_metadata(existing[2]) if existing else {}
+        metadata.update(
+            {
+                "state": "skipped",
+                "skipped_at": skipped_at,
+                "skipped_by_ha_user_id": caller_ha_user_id,
+            }
+        )
+        if existing:
+            conn.execute(
+                "UPDATE occurrences SET data = ? WHERE id = ?",
+                (json.dumps(metadata), existing[0]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO occurrences(task_id, due_date, data) VALUES (?, ?, ?)",
+                (task_id, due_date, json.dumps(metadata)),
+            )
+        conn.commit()
+
+    if rule["mode"] == "after_completion":
+        next_due_date = next_after_completion_due_date(
+            {
+                **task,
+                "_completion_dates": [
+                    *task.get("_completion_dates", []),
+                    skipped_at,
+                ],
+            }
+        )
+    else:
+        next_window = next_window_after(task, action)
+        next_due_date = next_window[0].isoformat() if next_window else None
+    return {
+        "skipped": {
+            "task_id": task_id,
+            "due_date": due_date,
+            "skipped_at": skipped_at,
+        },
+        "next_due_date": next_due_date,
+    }
 
 
 def _visible_to_caller(task: dict, caller_ha_user_id: str | None) -> bool:
@@ -453,11 +590,14 @@ def list_due(
         cur = conn.cursor()
         # persisted occurrences for date
         cur.execute(
-            "SELECT id, task_id, due_date, completed_at, data FROM occurrences WHERE due_date = ?",
+            "SELECT id, task_id, due_date, completed_at, data "
+            "FROM occurrences WHERE due_date = ?",
             (date,),
         )
         for row in cur.fetchall():
             occ_id, task_id, due_date, completed_at, data = row
+            if _is_skipped(data):
+                continue
             # fetch task
             cur.execute("SELECT id, title, description, assignment_scope, assignee_ha_user_id, due_date, start_due_date, end_due_date, recurrence_rule, meta FROM tasks WHERE id = ?", (task_id,))
             trow = cur.fetchone()
@@ -509,15 +649,29 @@ def list_due(
             if not _visible_to_caller(task, caller_ha_user_id):
                 continue
             cur.execute(
-                "SELECT due_date, completed_at FROM occurrences "
-                "WHERE task_id = ? AND completed_at IS NOT NULL",
+                "SELECT due_date, completed_at, data FROM occurrences "
+                "WHERE task_id = ?",
                 (task["id"],),
             )
-            completed_occurrences = cur.fetchall()
-            task["_completion_dates"] = [
-                completed_at or due_date
-                for due_date, completed_at in completed_occurrences
+            task_occurrences = cur.fetchall()
+            completed_occurrences = [
+                (due_date, completed_at)
+                for due_date, completed_at, data in task_occurrences
+                if completed_at is not None
             ]
+            skipped_occurrences = [
+                (due_date, data)
+                for due_date, _completed_at, data in task_occurrences
+                if _is_skipped(data)
+            ]
+            task["_completion_dates"] = [
+                completed_at
+                for _due_date, completed_at in completed_occurrences
+            ]
+            task["_completion_dates"].extend(
+                _occurrence_metadata(data).get("skipped_at", due_date)
+                for due_date, data in skipped_occurrences
+            )
             task["_completed_due_dates"] = [
                 due_date for due_date, _ in completed_occurrences
             ]
@@ -568,23 +722,94 @@ def list_due(
             # recurrence rules
             if task.get("recurrence_rule"):
                 try:
-                    expanded = expand(task, date)
-                    if expanded:
-                        key = (task["id"], date)
-                        if key not in seen:
-                            seen.add(key)
-                            occurrences_out.append({
-                                "occurrence_id": None,
-                                "task_id": task["id"],
-                                "due_date": date,
-                                "completed_at": None,
-                                "task": task_for_response,
-                            })
+                    rule = parse_recurrence(task["recurrence_rule"])
+                    resolved_dates = {
+                        due_date for due_date, _ in completed_occurrences
+                    } | {
+                        due_date for due_date, _ in skipped_occurrences
+                    }
+                    resolution_action_dates = [
+                        completed_at
+                        for _due_date, completed_at in completed_occurrences
+                    ] + [
+                        _occurrence_metadata(data).get("skipped_at", due_date)
+                        for due_date, data in skipped_occurrences
+                    ]
+                    resolved_through = max(
+                        (
+                            local_completion_date(value)
+                            for value in resolution_action_dates
+                        ),
+                        default=None,
+                    )
+                    unresolved = [
+                        (due_date, occurrence_id, completed_at, data)
+                        for occurrence_id, due_date, completed_at, data in conn.execute(
+                            "SELECT id, due_date, completed_at, data "
+                            "FROM occurrences WHERE task_id = ?",
+                            (task["id"],),
+                        ).fetchall()
+                        if completed_at is None and not _is_skipped(data)
+                    ]
+                    candidate_window = None
+                    if rule["mode"] == "after_completion":
+                        if unresolved:
+                            pending_date = min(
+                                unresolved, key=lambda item: item[0]
+                            )[0]
+                            pending_start = date.fromisoformat(pending_date)
+                            if pending_start <= datetime.fromisoformat(date).date():
+                                candidate_window = (
+                                    pending_start,
+                                    pending_start,
+                                )
+                        else:
+                            next_date = next_after_completion_due_date(task)
+                            if next_date is not None:
+                                candidate_task = {
+                                    **task,
+                                    "start_due_date": next_date,
+                                }
+                                candidate_window = recurrence_window(
+                                    candidate_task,
+                                    next_date,
+                                )
+                    else:
+                        for window_start, window_end in iter_windows(task, date):
+                            window_start_text = window_start.isoformat()
+                            if (
+                                window_start_text not in resolved_dates
+                                and (
+                                    resolved_through is None
+                                    or window_start > resolved_through
+                                )
+                            ):
+                                candidate_window = (window_start, window_end)
+                                break
+                    if candidate_window is not None:
+                        window_start, window_end = candidate_window
+                        if window_start <= datetime.fromisoformat(date).date():
+                            key = (task["id"], window_start.isoformat())
+                            if key not in seen:
+                                seen.add(key)
+                                persisted = next(
+                                    (
+                                        item for item in unresolved
+                                        if item[0] == key[1]
+                                    ),
+                                    None,
+                                )
+                                occurrences_out.append({
+                                    "occurrence_id": persisted[1] if persisted else None,
+                                    "task_id": task["id"],
+                                    "due_date": key[1],
+                                    "completed_at": None,
+                                    "task": task_for_response,
+                                })
                 except (TypeError, ValueError) as exc:
                     raise ValueError("task has an invalid recurrence rule") from exc
     log.debug(
         f"list_due for date={date} returned {len(occurrences_out)} occurrences")
-    log.debug(f"list_due occurrences: {occurrences_out}")
     return {"date": date, "occurrences": occurrences_out}
 
 
@@ -610,7 +835,12 @@ def get_task_history(
             raise ValueError("task does not exist")
         # fetch completed occurrences
         cur.execute(
-            "SELECT id, task_id, due_date, completed_at FROM occurrences WHERE task_id = ? AND completed_at IS NOT NULL ORDER BY due_date DESC LIMIT ? OFFSET ?",
+            "SELECT occurrences.id, occurrences.task_id, occurrences.due_date, "
+            "occurrences.completed_at, users.username "
+            "FROM occurrences LEFT JOIN users "
+            "ON users.ha_user_id = occurrences.completed_by_ha_user_id "
+            "WHERE occurrences.task_id = ? AND occurrences.completed_at IS NOT NULL "
+            "ORDER BY occurrences.due_date DESC LIMIT ? OFFSET ?",
             (task_id, limit, offset),
         )
         rows = cur.fetchall()
@@ -620,6 +850,7 @@ def get_task_history(
                 "task_id": r[1],
                 "due_date": r[2],
                 "completed_at": r[3],
+                "completed_by_username": r[4],
             }
             for r in rows
         ]

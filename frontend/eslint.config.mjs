@@ -10,7 +10,7 @@ const compat = new FlatCompat({
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**']
+    ignores: ['dist/**', 'build/**', 'coverage/**', 'node_modules/**', '**/*.min.js']
   },
   ...compat.config({
     env: {

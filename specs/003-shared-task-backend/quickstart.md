@@ -106,7 +106,9 @@ through the panel action dispatcher.
 4. **Schedule validation**: test single dates, inclusive due intervals,
    daily/weekly/monthly/custom interval recurrence, inclusive `until`, and
    skipped missing dates/ordinals. Invalid or conflicting schedules must not
-   write or partially update a task.
+   write or partially update a task. Through assistant creation/update, verify
+   `recurrence_until` is inclusive, omission preserves the existing cutoff, and
+   a blank value clears only the cutoff.
 5. **Recurrence windows and overdue work**: verify a weekly weekend schedule
    is eligible on both Saturday and Sunday as one occurrence window.
    Completing on Saturday closes Sunday too. If left incomplete, the same
@@ -122,7 +124,8 @@ through the panel action dispatcher.
    produce the 19th, and an equidistant date must choose the following
    weekend. Invalid skip attempts must leave persisted state unchanged.
    Also verify a final occurrence remains actionable after `until`; skipping
-   it returns no next occurrence.
+   it returns no next occurrence. The panel reports the next scheduled date
+   after a successful skip, or that the recurrence has ended.
 7. **Completion and history**: complete an eligible or overdue task through either
    interface and retrieve it through the other. Verify the authenticated
    readable completer is shown, repeated/concurrent completion preserves the
@@ -145,6 +148,11 @@ labeled in due/task results. Verify the shared task appears once to each
 member; complete it through the panel as one member, then confirm it is closed
 for both and history names the completer readably. Verify service errors are
 displayed rather than converted to successful empty results.
+
+The Due Today panel exposes a skip control only for recurring occurrences.
+After a successful skip it removes the occurrence and reports the next
+scheduled date, or that the recurrence has ended. Its completion action
+reports the authenticated member by readable name.
 
 ## Operational visibility acceptance
 

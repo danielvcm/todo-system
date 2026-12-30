@@ -1,6 +1,7 @@
 import builtins
 import importlib
 import importlib.util
+import json
 import os
 import sqlite3
 import sys
@@ -578,7 +579,14 @@ class TestAssistantActionMigration(unittest.TestCase):
 
         empty = get_due_assistant_tasks("2026-12-25", self.db_path)
         self.assertEqual(empty["status"], "ok")
-        self.assertEqual(empty["data"]["occurrences"], [])
+        self.assertEqual(
+            [
+                (item["task_id"], item["due_date"])
+                for item in empty["data"]["occurrences"]
+                if item["title"] == "Recurring"
+            ],
+            [(3, "2026-12-07")],
+        )
 
     def test_complete_assistant_action_persists_idempotently_and_updates_due_state(self):
         run_migrations(self.db_path)
@@ -1346,6 +1354,180 @@ class TestUs1CanonicalCrossInterfaceParity(unittest.TestCase):
             {surface: self._task_row(surface, task_id) for surface in before},
             before,
         )
+
+    def test_completion_preserves_first_actor_and_history_projects_readable_name(self):
+        today = datetime.now().astimezone().date().isoformat()
+        panel_task = self._panel_call(
+            "create_task",
+            {
+                "task": {
+                    "title": "attributed completion",
+                    "assignment_scope": "shared",
+                    "due_date": today,
+                }
+            },
+        )
+        assistant_task = self.modules["assistant"].todo_create_task(
+            title="attributed completion",
+            assignment_scope="shared",
+            due_date=today,
+            context=self.caller,
+        )
+        task_id = panel_task["created_id"]
+        self.assertEqual(task_id, assistant_task["data"]["task_id"])
+
+        first = self._panel_call(
+            "complete_occurrence",
+            {"task_id": task_id, "due_date": today},
+        )
+        self.modules["assistant"].DB_PATH = Path(self.db_paths["assistant"])
+        assistant_first = self.modules["assistant"].todo_complete_task(
+            task_id,
+            today,
+            context=self.caller,
+        )
+        repeated = self.modules["assistant"].todo_complete_task(
+            task_id,
+            today,
+            context=SimpleNamespace(user_id="ha-member-2"),
+        )
+        self.assertFalse(assistant_first["data"]["already_completed"])
+        self.assertFalse(first["already_completed"])
+        self.assertTrue(repeated["data"]["already_completed"])
+        for surface in ("panel", "assistant"):
+            with sqlite3.connect(self.db_paths[surface]) as conn:
+                record = conn.execute(
+                    "SELECT completed_at, completed_by_ha_user_id "
+                    "FROM occurrences WHERE task_id = ? AND due_date = ?",
+                    (task_id, today),
+                ).fetchone()
+            self.assertEqual(record[1], "ha-member-1")
+            if surface == "panel":
+                history = self._panel_call(
+                    "get_task_history",
+                    {"task_id": task_id},
+                )
+                occurrences = history["occurrences"]
+            else:
+                history = self.modules["assistant"].todo_get_task_history(
+                    task_id,
+                    context=self.caller,
+                )
+                occurrences = history["data"]["occurrences"]
+            self.assertEqual(occurrences[0]["completed_by_username"], "member-one")
+            self.assertNotIn("ha-member-1", repr(history))
+
+    def test_fixed_recurrence_skip_matches_across_service_surfaces(self):
+        today = datetime.now().astimezone().date()
+        start = today - timedelta(days=10)
+        schedule = {
+            "start_due_date": start.isoformat(),
+            "recurrence_rule": {
+                "interval_days": 3,
+                "mode": "fixed_interval",
+            },
+        }
+        panel_task = shared_tasks.create_task(
+            {"title": "Skip parity", "assignment_scope": "shared", **schedule},
+            db_path=self.db_paths["panel"],
+        )
+        assistant_task = shared_tasks.create_task(
+            {"title": "Skip parity", "assignment_scope": "shared", **schedule},
+            db_path=self.db_paths["assistant"],
+        )
+        task_id = panel_task["created_id"]
+        self.assertEqual(task_id, assistant_task["created_id"])
+
+        panel_due = self._panel_call("list_due", {"date": today.isoformat()})
+        self.modules["assistant"].DB_PATH = Path(self.db_paths["assistant"])
+        assistant_due = self.modules["assistant"].todo_get_due_tasks(
+            today.isoformat(),
+            context=self.caller,
+        )
+        panel_occurrence = next(
+            item for item in panel_due["occurrences"]
+            if item["task_id"] == task_id
+        )
+        assistant_occurrence = next(
+            item for item in assistant_due["data"]["occurrences"]
+            if item["task_id"] == task_id
+        )
+        self.assertEqual(
+            panel_occurrence["due_date"],
+            assistant_occurrence["due_date"],
+        )
+        due_date = panel_occurrence["due_date"]
+
+        panel_skip = self._panel_call(
+            "skip_occurrence",
+            {"task_id": task_id, "due_date": due_date},
+        )
+        assistant_skip = self.modules["assistant"].todo_skip_occurrence(
+            task_id,
+            due_date,
+            context=self.caller,
+        )
+        self.assertEqual(panel_skip["skipped"]["due_date"], due_date)
+        self.assertEqual(assistant_skip["status"], "ok", assistant_skip)
+        self.assertEqual(
+            panel_skip["next_due_date"],
+            assistant_skip["data"]["next_due_date"],
+        )
+        self.assertNotIn("ha-member-1", repr(panel_skip))
+        self.assertNotIn("ha-member-1", repr(assistant_skip))
+        self.assertEqual(
+            self._panel_call("list_due", {"date": today.isoformat()})["occurrences"],
+            [],
+        )
+        self.assertEqual(
+            self.modules["assistant"].todo_get_due_tasks(
+                today.isoformat(),
+                context=self.caller,
+            )["data"]["occurrences"],
+            [],
+        )
+
+        for surface in ("panel", "assistant"):
+            with sqlite3.connect(self.db_paths[surface]) as conn:
+                row = conn.execute(
+                    "SELECT data FROM occurrences WHERE task_id = ? AND due_date = ?",
+                    (task_id, due_date),
+                ).fetchone()
+            data = json.loads(row[0])
+            self.assertEqual(data["state"], "skipped")
+            self.assertEqual(data["skipped_by_ha_user_id"], "ha-member-1")
+
+    def test_assistant_recurrence_until_preserves_omitted_and_clears_blank(self):
+        today = datetime.now().astimezone().date()
+        until = (today + timedelta(days=14)).isoformat()
+        module = self.modules["assistant"]
+        module.DB_PATH = Path(self.db_paths["assistant"])
+        created = module.todo_create_task(
+            title="Cutoff parity",
+            start_due_date=today.isoformat(),
+            recurrence_interval_days=7,
+            recurrence_until=until,
+            context=self.caller,
+        )
+        self.assertEqual(created["status"], "ok", created)
+        task_id = created["data"]["task_id"]
+        self.assertEqual(created["data"]["recurrence_rule"]["until"], until)
+
+        unchanged = module.todo_update_task(
+            task_id=task_id,
+            title="Still capped",
+            context=self.caller,
+        )
+        self.assertEqual(unchanged["status"], "ok", unchanged)
+        self.assertEqual(unchanged["data"]["recurrence_rule"]["until"], until)
+
+        cleared = module.todo_update_task(
+            task_id=task_id,
+            recurrence_until="",
+            context=self.caller,
+        )
+        self.assertEqual(cleared["status"], "ok", cleared)
+        self.assertNotIn("until", cleared["data"]["recurrence_rule"])
 
 
 if __name__ == "__main__":

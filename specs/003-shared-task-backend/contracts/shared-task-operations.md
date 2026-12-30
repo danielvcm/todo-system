@@ -191,7 +191,10 @@ This is the source baseline recorded before runtime changes:
 - Preserve the eight existing assistant script names and input/output
   behavior in `specs/002-assistant-task-actions/contracts/assistant-actions.md`.
   Add an assistant-facing skip tool/service contract for
-  `todo_skip_occurrence` without changing those existing contracts.
+  `todo_skip_occurrence` without changing those existing contracts. Assistant
+  create/update also accept `recurrence_until`: it is inclusive, omission on
+  update preserves the current cutoff, and a blank value clears only the
+  cutoff.
 - The assistant adapter may retain exact-username interpretation,
   confirmation safeguards (notably deletion), and assistant-readable
   `status/data/error` formatting. Domain validation and task decisions belong
@@ -216,7 +219,8 @@ This is the source baseline recorded before runtime changes:
   skip state and actor, return an explicit success outcome with the skipped
   scheduled date and next scheduled date (or none when the recurrence has
   ended), and hide the resolved occurrence from due retrieval. The panel
-  action has the same domain behavior.
+  shows the next date or that the recurrence has ended. The panel action has
+  the same domain behavior.
 - **Errors**: Non-recurring, future, unknown, completed, or already-skipped
   occurrences return explicit errors without mutation. Results contain no
   raw Home Assistant IDs.

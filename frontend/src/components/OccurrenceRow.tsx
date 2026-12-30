@@ -9,6 +9,8 @@ export interface OccurrenceRowProps {
   recurrence?: boolean;
   completed?: boolean;
   onComplete?: () => void;
+  onSkip?: () => void;
+  actionPending?: boolean;
   children?: ReactNode;
 }
 
@@ -20,6 +22,8 @@ function OccurrenceRow({
   recurrence = false,
   completed = false,
   onComplete,
+  onSkip,
+  actionPending = false,
   children
 }: OccurrenceRowProps) {
   return (
@@ -45,9 +49,21 @@ function OccurrenceRow({
         className="primary-button"
         aria-label={`${messages.markComplete} ${title}`}
         onClick={onComplete}
+        disabled={actionPending || completed}
       >
         {messages.markComplete}
       </button>
+      {recurrence && onSkip ? (
+        <button
+          type="button"
+          className="secondary-button"
+          aria-label={`${messages.skipOccurrence} ${title}`}
+          onClick={onSkip}
+          disabled={actionPending || completed}
+        >
+          {messages.skipOccurrence}
+        </button>
+      ) : null}
     </article>
   );
 }

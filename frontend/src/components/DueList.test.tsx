@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 import DueList from './DueList';
 import * as haConnector from '../services/haConnector';
@@ -60,5 +60,39 @@ describe('DueList', () => {
     render(<DueList />);
 
     expect(await screen.findByText('Shared with household')).toBeInTheDocument();
+  });
+
+  it('skips a recurring occurrence and reports the next schedule date', async () => {
+    vi.mocked(haConnector.request)
+      .mockResolvedValueOnce({
+        date: '2026-06-27',
+        occurrences: [{
+          occurrence_id: null,
+          task_id: 5,
+          due_date: '2026-06-27',
+          completed_at: null,
+          task: {
+            id: 5,
+            title: 'Water plants',
+            assignment_scope: 'shared',
+            recurrence_rule: { interval_days: 7 }
+          }
+        }]
+      })
+      .mockResolvedValueOnce({
+        skipped: { task_id: 5, due_date: '2026-06-27', skipped_at: '2026-06-27T12:00:00Z' },
+        next_due_date: '2026-07-04'
+      })
+      .mockResolvedValueOnce({ date: '2026-06-27', occurrences: [] });
+
+    render(<DueList />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip occurrence Water plants' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('2026-07-04');
+    expect(haConnector.request).toHaveBeenCalledWith('skip_occurrence', {
+      task_id: 5,
+      due_date: '2026-06-27'
+    });
   });
 });

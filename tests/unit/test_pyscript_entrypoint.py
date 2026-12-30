@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -488,6 +489,48 @@ class TestPyscriptEntryPoint(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("2026-06-27", None, None))
 
+    def test_assistant_recurrence_until_is_inclusive_and_partial_updates_preserve_it(self):
+        until = (datetime.now().astimezone().date() + timedelta(days=21)).isoformat()
+        created = self.module.todo_create_task(
+            title="Capped recurrence",
+            start_due_date=datetime.now().astimezone().date().isoformat(),
+            recurrence_interval_days=7,
+            recurrence_until=until,
+            context=self.caller_context,
+        )
+        self.assertEqual(created["status"], "ok", created)
+        task_id = created["data"]["task_id"]
+        self.assertEqual(created["data"]["recurrence_rule"]["until"], until)
+
+        updated = self.module.todo_update_task(
+            task_id=task_id,
+            title="Renamed capped recurrence",
+            context=self.caller_context,
+        )
+        self.assertEqual(updated["status"], "ok", updated)
+        self.assertEqual(updated["data"]["recurrence_rule"]["until"], until)
+
+        cleared = self.module.todo_update_task(
+            task_id=task_id,
+            recurrence_until="",
+            context=self.caller_context,
+        )
+        self.assertEqual(cleared["status"], "ok", cleared)
+        self.assertNotIn("until", cleared["data"]["recurrence_rule"])
+
+        invalid = self.module.todo_update_task(
+            task_id=task_id,
+            recurrence_until="2026-02-30",
+            context=self.caller_context,
+        )
+        self.assertEqual(invalid["status"], "error")
+        with sqlite3.connect(self.db_path) as conn:
+            rule = conn.execute(
+                "SELECT recurrence_rule FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()[0]
+        self.assertNotIn("until", rule)
+
     def test_panel_dispatcher_calls_reusable_operations_without_assistant_wrappers(self):
         with patch.object(
             self.module,
@@ -543,7 +586,7 @@ class TestPyscriptEntryPoint(unittest.TestCase):
             self.assertNotIn("ha-member-1", repr(result))
             self.assertNotIn("assignee_ha_user_id", repr(result))
 
-        with self.assertRaisesRegex(RuntimeError, "not available yet"):
+        with self.assertRaisesRegex(RuntimeError, "only recurring occurrences"):
             self.call_as_member(
                 "skip_occurrence",
                 {"task_id": task_id, "due_date": "2026-06-27"},
