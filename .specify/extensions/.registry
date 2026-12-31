@@ -10,9 +10,14 @@
       "registered_commands": {
         "copilot": [
           "speckit.agent-context.update"
+        ],
+        "agy": [
+          "speckit.agent-context.update"
         ]
       },
-      "registered_skills": [],
+      "registered_skills": [
+        "speckit-agent-context-update"
+      ],
       "installed_at": "2026-06-13T11:47:45.247792+00:00"
     }
   }
