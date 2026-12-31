@@ -28,7 +28,7 @@ Once saved, run the single unified deployment script from the repository root:
 Install frontend dependencies once after cloning/updating the repository: `cd frontend && npm ci`. Environment variables already set in the shell override values in `.env`. When `HA_SSH_IDENTITY_FILE` is set, the script uses that key with `IdentitiesOnly=yes`; the key itself never goes into `.env`.
 
 - `deploy_to_ha.sh` is the sole deployment script (`deploy_assistant_actions.sh`, `deploy_todo_services.sh`, and `deploy_to_ha.ps1` have been removed).
-- It uses `rsync` over SSH when installed locally and remotely; otherwise it falls back to SSH/SCP. With remote `rsync`, it removes stale files only inside `/config/www/todo-system/`.
+- It uses `rsync` over SSH when installed locally and remotely; otherwise it clears `/config/www/todo-system/` and falls back to SSH/SCP so stale hashed assets are removed.
 - Before overwriting any deployed files, it saves a timestamped backup under `/config/.todo_system_backups/<timestamp>/` (including `/config/www/todo-system/`, `todo_services.py`, `assistant_actions.py`, `modules/pyscripts/`, and `assistant_actions.yaml`).
 - When deploying backend/assistant files, it removes stale `/config/pyscript/assistant_actions.py` and `/config/pyscript/modules/pyscripts/` copies and verifies the canonical layout.
 - It never copies, replaces, moves, recreates, or migrates the SQLite database. The live production database is `/config/horacio_tailored_components/todo_system_backend/data/todo.sqlite` (matching `todo_system.config.DEFAULT_DB`).
@@ -36,10 +36,14 @@ Install frontend dependencies once after cloning/updating the repository: `cd fr
 Configure `configuration.yaml` with `script: !include_dir_merge_named scripts/` to load the deployed definitions. If using a single `scripts.yaml`, manually merge the definitions from `/config/scripts/assistant_actions.yaml`; the action deploy helper does not overwrite that file. After deploying Pyscript files, reload Pyscript; after deploying assistant actions, also reload scripts and expose the desired scripts to Assist. Back up the configured SQLite file before deploying schema changes.
 
 The React panel must be registered with `panel_custom` using the built
-`/local/todo-system/panel.js` module. This module is a Home Assistant custom
-element and receives the authenticated `hass` object from the frontend; do not
-load the standalone `index.html` directly as a panel because it has no HA
-service context.
+`/local/todo-system/panel.js` module. On frontend deploys, `deploy_to_ha.sh`
+backs up `configuration.yaml` and automatically updates the matching
+`module_url` line to `/local/todo-system/panel.js?v=<timestamp>` so browsers
+and the HA Companion App bypass cached bundles (restart Home Assistant after
+deploying to apply the updated `panel_custom` URL).
+This module is a Home Assistant custom element and receives the authenticated
+`hass` object from the frontend; do not load the standalone `index.html`
+directly as a panel because it has no HA service context.
 
 ## Sync installed Python source for comparison
 

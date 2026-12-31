@@ -128,6 +128,9 @@ rollback_from_backup() {
       rm -rf '${TARGET_WWW}'
       cp -a '${backup_dir}/www-todo-system' '${TARGET_WWW}'
     fi
+    if [ -f '${backup_dir}/configuration.yaml' ]; then
+      cp -a '${backup_dir}/configuration.yaml' '${HA_CONFIG_DIR}/configuration.yaml'
+    fi
   "
   echo "Rollback complete. Reload Pyscript and Home Assistant scripts and hard-refresh the panel. SQLite database was not modified."
 }
@@ -163,6 +166,9 @@ ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "
     mkdir -p '${TARGET_WWW}'
     if [ -d '${TARGET_WWW}' ]; then
       cp -a '${TARGET_WWW}' '${BACKUP_DIR}/www-todo-system'
+    fi
+    if [ -f '${HA_CONFIG_DIR}/configuration.yaml' ]; then
+      cp -a '${HA_CONFIG_DIR}/configuration.yaml' '${BACKUP_DIR}/configuration.yaml'
     fi
   fi
   if [ '${DEPLOY_BACKEND}' = true ]; then
@@ -200,9 +206,25 @@ if [ "$DEPLOY_FRONTEND" = true ]; then
   if [ "$USE_RSYNC" = true ]; then
     rsync -av --delete -e "$RSYNC_SSH" "$FRONTEND_DIR/dist/" "${HA_SSH_TARGET}:${TARGET_WWW}/"
   else
-    echo "Remote rsync unavailable; using scp (old frontend assets will remain)."
+    echo "Remote rsync unavailable; clearing ${TARGET_WWW} and using scp."
+    ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "rm -rf '${TARGET_WWW}' && mkdir -p '${TARGET_WWW}'"
     scp "${SSH_ARGS[@]}" -r "$FRONTEND_DIR/dist/." "${HA_SSH_TARGET}:${TARGET_WWW}/"
   fi
+  ssh "${SSH_ARGS[@]}" "$HA_SSH_TARGET" "
+    set -euo pipefail
+    cfg='${HA_CONFIG_DIR}/configuration.yaml'
+    if [ ! -f \"\$cfg\" ]; then
+      echo 'Warning: configuration.yaml not found; skipping panel module_url cache-bust.' >&2
+    elif grep -Eq '^[[:space:]]*module_url:[[:space:]]*/local/todo-system/panel\.js(\?[^[:space:]]*)?[[:space:]]*\$' \"\$cfg\"; then
+      tmp_cfg=\"\${cfg}.todo_system_tmp\"
+      sed -E 's|^([[:space:]]*module_url:[[:space:]]*)/local/todo-system/panel\.js(\?[^[:space:]]*)?[[:space:]]*\$|\1/local/todo-system/panel.js?v=${TIMESTAMP}|' \"\$cfg\" > \"\$tmp_cfg\"
+      grep -Fq '/local/todo-system/panel.js?v=${TIMESTAMP}' \"\$tmp_cfg\"
+      mv \"\$tmp_cfg\" \"\$cfg\"
+      echo 'Updated configuration.yaml panel_custom module_url to /local/todo-system/panel.js?v=${TIMESTAMP}'
+    else
+      echo 'Warning: no panel_custom module_url for /local/todo-system/panel.js found in configuration.yaml.' >&2
+    fi
+  "
 fi
 
 if [ "$DEPLOY_BACKEND" = true ]; then
@@ -258,6 +280,7 @@ fi
 
 echo "Deployment complete (${MODE}) to ${HA_SSH_TARGET}:${HA_CONFIG_DIR}"
 [ "$DEPLOY_FRONTEND" = true ] && echo "  Frontend panel: ${TARGET_WWW}/"
+[ "$DEPLOY_FRONTEND" = true ] && echo "  Cache-busted module_url: /local/todo-system/panel.js?v=${TIMESTAMP} (restart Home Assistant to apply)"
 [ "$DEPLOY_BACKEND" = true ] && echo "  Pyscript entrypoint: ${PYSCRIPT_DIR}/todo_services.py"
 [ "$DEPLOY_BACKEND" = true ] && echo "  Backend package: ${BACKEND_DIR}/todo_system/"
 [ "$DEPLOY_ASSISTANT" = true ] && echo "  Assistant scripts: ${SCRIPT_DIR}/assistant_actions.yaml"
