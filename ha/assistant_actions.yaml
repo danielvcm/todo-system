@@ -1,0 +1,410 @@
+# For `script: !include_dir_merge_named scripts/`, place this file in that
+# directory as-is. The script definitions must be top-level keys, not nested
+# under another `script:` key.
+todo_list_household_members:
+  alias: Todo - List Household Members
+  description: List the current household usernames for task assignment.
+  fields: {}
+  mode: queued
+  sequence:
+    - action: pyscript.todo_list_household_members
+      response_variable: action_result
+    - stop: Return member result
+      response_variable: action_result
+
+todo_search_tasks:
+  alias: Todo - Search Tasks
+  description: >-
+    Find at most ten existing tasks by title, exact household username, or
+    unscheduled status. Results include assignment and schedule details. By
+    default, show open work, including overdue tasks; set include_completed to
+    include completed-occurrence summaries and completed-only matches.
+    A query-less request requires a username or unscheduled status.
+  fields:
+    query:
+      description: Optional case-insensitive title text substring.
+      required: false
+      selector:
+        text:
+    assignee_username:
+      description: Optional case-insensitive exact household username to filter by.
+      required: false
+      selector:
+        text:
+    schedule_status:
+      description: any (default) or unscheduled; unscheduled excludes windows and recurrence.
+      required: false
+      selector:
+        select:
+          options:
+            - any
+            - unscheduled
+    reference_date:
+      description: Optional ISO YYYY-MM-DD date used for ranking.
+      required: false
+      selector:
+        date:
+    include_completed:
+      description: >-
+        Set to true to include the completed occurrence nearest the reference
+        date even when the task has open work; completed-only tasks are also
+        included.
+      required: false
+      selector:
+        boolean:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_search_tasks
+      data:
+        query: "{{ query | default(none) }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        schedule_status: "{{ schedule_status | default('any') }}"
+        reference_date: "{{ reference_date | default(none) }}"
+        include_completed: "{{ include_completed | default(false) | bool }}"
+      response_variable: action_result
+    - stop: Return search result
+      response_variable: action_result
+
+todo_create_task:
+  alias: Todo - Create Task
+  description: >-
+    Create one household task. For a recurring task, provide
+    recurrence_interval_days and start_due_date; recurrence_mode selects how
+    the next occurrence is scheduled. The result confirms the task details.
+  fields:
+    title:
+      description: Short task title.
+      required: true
+      selector:
+        text:
+    description:
+      description: Optional task details.
+      required: false
+      selector:
+        text:
+    assignment_scope:
+      description: individual, shared, or unassigned.
+      required: false
+      selector:
+        select:
+          options:
+            - individual
+            - shared
+            - unassigned
+    assignee_username:
+      description: Exact household username for an individual task.
+      required: false
+      selector:
+        text:
+    due_date:
+      description: >-
+        Optional single due date in YYYY-MM-DD format. Do not combine with a
+        due window or recurrence.
+      required: false
+      selector:
+        date:
+    start_due_date:
+      description: >-
+        Inclusive start of a due window, or the first occurrence date when
+        recurrence_interval_days is supplied. Required for recurrence.
+      required: false
+      selector:
+        date:
+    end_due_date:
+      description: >-
+        Optional inclusive due-window end. Supply start_due_date too; do not
+        combine with recurrence parameters.
+      required: false
+      selector:
+        date:
+    recurrence_interval_days:
+      description: >-
+        Optional positive whole number of days between occurrences. Omit for a
+        non-recurring task. Requires start_due_date and cannot be combined with
+        due_date or end_due_date.
+      required: false
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    recurrence_mode:
+      description: >-
+        Optional recurrence schedule. fixed_interval (default) keeps dates
+        anchored to start_due_date; after_completion schedules the next date
+        interval_days after completion. Use only with recurrence_interval_days.
+      required: false
+      selector:
+        select:
+          options:
+            - fixed_interval
+            - after_completion
+    recurrence_until:
+      description: Optional inclusive final scheduled date in YYYY-MM-DD format.
+      required: false
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_create_task
+      data:
+        title: "{{ title }}"
+        description: "{{ description | default(none) }}"
+        assignment_scope: "{{ assignment_scope | default('unassigned') }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        due_date: "{{ due_date | default(none) }}"
+        start_due_date: "{{ start_due_date | default(none) }}"
+        end_due_date: "{{ end_due_date | default(none) }}"
+        recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
+        recurrence_mode: "{{ recurrence_mode | default(none) }}"
+        recurrence_until: "{{ recurrence_until | default(none) }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return create result
+      response_variable: action_result
+
+todo_get_due_tasks:
+  alias: Todo - Get Due Tasks
+  description: Retrieve task occurrences applicable to a household-local date.
+  fields:
+    date:
+      description: Optional ISO YYYY-MM-DD date; defaults to today.
+      required: false
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_get_due_tasks
+      data:
+        date: "{{ date | default(none) }}"
+      response_variable: action_result
+    - stop: Return due tasks
+      response_variable: action_result
+
+todo_complete_task:
+  alias: Todo - Complete Task
+  description: >-
+    Complete one occurrence by task ID. Omit due_date when the schedule
+    identifies one occurrence; provide it when the intended occurrence is
+    ambiguous. Repeating completion is idempotent.
+  fields:
+    task_id:
+      description: Required positive integer task ID returned by due-task retrieval or task search.
+      required: true
+      selector:
+        number:
+          mode: box
+    due_date:
+      description: >-
+        Optional ISO YYYY-MM-DD date of the occurrence being completed. If
+        omitted, the action infers a unique scheduled occurrence; an unscheduled
+        one-time task is recorded for today. This is not the next recurrence date.
+      required: false
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_complete_task
+      data:
+        task_id: "{{ task_id }}"
+        due_date: "{{ due_date | default(none) }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return completion result
+      response_variable: action_result
+
+todo_skip_occurrence:
+  alias: Todo - Skip Recurring Occurrence
+  description: Skip a due or overdue recurring occurrence and advance its schedule.
+  fields:
+    task_id:
+      description: Stable task ID returned by due-task retrieval or task search.
+      required: true
+      selector:
+        number:
+          mode: box
+    due_date:
+      description: Scheduled date identifying the due occurrence to skip.
+      required: true
+      selector:
+        date:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_skip_occurrence
+      data:
+        task_id: "{{ task_id }}"
+        due_date: "{{ due_date }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return skip result
+      response_variable: action_result
+
+todo_update_task:
+  alias: Todo - Update Task
+  description: Partially update an identified task; omitted fields remain unchanged.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    title:
+      description: Optional new non-empty title.
+      required: false
+      selector:
+        text:
+    description:
+      description: Optional new description; null clears it.
+      required: false
+      selector:
+        text:
+    assignment_scope:
+      description: individual, shared, or unassigned.
+      required: false
+      selector:
+        select:
+          options:
+            - individual
+            - shared
+            - unassigned
+    assignee_username:
+      description: Exact household username required for individual assignment.
+      required: false
+      selector:
+        text:
+    due_date:
+      description: >-
+        Optional single due date. When enabling recurrence, omit or clear this
+        field; the existing due date becomes the recurrence start if no new
+        start_due_date is supplied.
+      required: false
+      selector:
+        date:
+    start_due_date:
+      description: Optional due-window start or recurrence start.
+      required: false
+      selector:
+        date:
+    end_due_date:
+      description: Optional due-window end.
+      required: false
+      selector:
+        date:
+    recurrence_interval_days:
+      description: >-
+        Optional positive whole number of days between occurrences. If set,
+        recurrence uses this interval; requires a start_due_date if the task
+        does not already have one.
+      required: false
+      selector:
+        number:
+          min: 1
+          step: 1
+          mode: box
+    recurrence_mode:
+      description: >-
+        Optional recurrence schedule: fixed_interval or after_completion.
+        Omit to keep the current mode; requires an existing or supplied interval.
+      required: false
+      selector:
+        select:
+          options:
+            - fixed_interval
+            - after_completion
+    recurrence_until:
+      description: >-
+        Optional inclusive final scheduled date in YYYY-MM-DD format. Omit to
+        preserve an existing cutoff; submit a blank value to clear it.
+      required: false
+      selector:
+        date:
+    clear_recurrence:
+      description: >-
+        Set to true to stop recurrence. The next pending occurrence becomes a
+        one-time due_date; completed occurrence history is retained.
+      required: false
+      selector:
+        boolean:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_update_task
+      data:
+        task_id: "{{ task_id }}"
+        title: "{{ title | default(none) }}"
+        description: "{{ description | default(none) }}"
+        assignment_scope: "{{ assignment_scope | default(none) }}"
+        assignee_username: "{{ assignee_username | default(none) }}"
+        due_date: "{{ due_date | default(none) }}"
+        start_due_date: "{{ start_due_date | default(none) }}"
+        end_due_date: "{{ end_due_date | default(none) }}"
+        recurrence_interval_days: "{{ recurrence_interval_days | default(none) }}"
+        recurrence_mode: "{{ recurrence_mode | default(none) }}"
+        recurrence_until: "{{ recurrence_until | default(none) }}"
+        clear_recurrence: "{{ clear_recurrence | default(false) }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return update result
+      response_variable: action_result
+
+todo_delete_task:
+  alias: Todo - Delete Task
+  description: Permanently delete an identified task only after explicit confirmation.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    confirmed:
+      description: Must be true only after explicit verbal confirmation.
+      required: true
+      selector:
+        boolean:
+  mode: queued
+  sequence:
+    - action: pyscript.todo_delete_task
+      data:
+        task_id: "{{ task_id }}"
+        confirmed: "{{ confirmed | default(false) | bool }}"
+      response_variable: action_result
+    - event: atualizar_tarefas_dashboard
+    - stop: Return deletion result
+      response_variable: action_result
+
+todo_get_task_history:
+  alias: Todo - Get Task Completion History
+  description: Retrieve bounded completed-occurrence history for one task.
+  fields:
+    task_id:
+      description: Stable task ID.
+      required: true
+      selector:
+        number:
+          mode: box
+    limit:
+      description: Page size from 1 to 100.
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    offset:
+      description: Non-negative completed-occurrence offset.
+      required: false
+      selector:
+        number:
+          min: 0
+          mode: box
+  mode: queued
+  sequence:
+    - action: pyscript.todo_get_task_history
+      data:
+        task_id: "{{ task_id }}"
+        limit: "{{ limit | default(50) | int }}"
+        offset: "{{ offset | default(0) | int }}"
+      response_variable: action_result
+    - stop: Return history result
+      response_variable: action_result
