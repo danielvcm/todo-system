@@ -222,6 +222,215 @@ select {
   align-items: center;
 }
 
+.range-fieldset {
+  border: 1px solid var(--divider-color, #c7c7c7);
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+  margin: 0;
+}
+
+.range-fieldset legend {
+  padding: 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.range-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.range-grid--headers {
+  margin-bottom: 0.25rem;
+}
+
+.range-header-cell {
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--secondary-text-color, #5f6368);
+}
+
+.range-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--divider-color, #c7c7c7);
+  border-radius: 6px;
+  background: var(--mdc-theme-surface, var(--card-background-color, #fff));
+  color: var(--primary-text-color, #202124);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.range-cell:hover {
+  border-color: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+}
+
+.range-cell--outside {
+  color: var(--secondary-text-color, #5f6368);
+  opacity: 0.55;
+}
+
+.range-cell--in-range {
+  background: var(--secondary-background-color, #e1f5fe);
+  background: color-mix(in srgb, var(--primary-color, #03a9f4) 18%, transparent);
+  border-color: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+  border-radius: 2px;
+}
+
+.range-cell--start,
+.range-cell--end,
+.range-cell--single {
+  background: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+  border-color: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+  color: var(--text-primary-color, #fff);
+  font-weight: 600;
+}
+
+.range-cell--start {
+  border-radius: 6px 2px 2px 6px;
+}
+
+.range-cell--end {
+  border-radius: 2px 6px 6px 2px;
+}
+
+.range-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.range-caption {
+  font-size: 0.85rem;
+}
+
+.text-button {
+  background: transparent;
+  border: none;
+  padding: 0.25rem 0.5rem;
+  color: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.text-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.date-picker-wrapper {
+  position: relative;
+}
+
+.date-picker-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.date-picker-trigger {
+  flex: 1;
+  text-align: left;
+  border: 1px solid var(--divider-color, #c7c7c7);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  background: var(--mdc-theme-surface, var(--card-background-color, #fff));
+  color: var(--primary-text-color, #202124);
+  cursor: pointer;
+}
+
+.date-picker-panel {
+  border: 1px solid var(--divider-color, #c7c7c7);
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: var(--ha-card-background, var(--card-background-color, #fff));
+  box-shadow: var(--ha-card-box-shadow, 0 2px 8px rgba(0, 0, 0, 0.12));
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.date-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.date-picker-nav {
+  padding: 0.25rem 0.65rem;
+  min-width: 2rem;
+}
+
+.date-picker-month {
+  font-size: 0.95rem;
+}
+
+.date-picker-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: pointer;
+  width: fit-content;
+}
+
+.switch-input {
+  position: relative;
+  width: 2.5rem;
+  height: 1.4rem;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 999px;
+  border: 1px solid var(--divider-color, #c7c7c7);
+  background: var(--divider-color, #c7c7c7);
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.switch-input::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.switch-input:checked {
+  background: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+  border-color: var(--primary-color, var(--mdc-theme-primary, #03a9f4));
+}
+
+.switch-input:checked::before {
+  transform: translateX(1.1rem);
+}
+
+.inline-field-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline-field-row input {
+  flex: 1;
+}
+
 @media (max-width: 700px) {
   .page-header,
   .occurrence-row {

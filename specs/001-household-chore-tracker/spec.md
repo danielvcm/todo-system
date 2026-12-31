@@ -106,6 +106,8 @@ As a household member, I want to assign a task to one household member, both mem
 
 **Schedule validation**: A task has at most one schedule form: a single `due_date`, a due interval (`start_due_date` and `end_due_date`), a recurrence (`start_due_date` and `recurrence_rule`, optionally bounded by `recurrence_rule.until`), or no schedule. These forms MUST NOT be combined. `until` is inclusive.
 
+**Create Task scheduling UX note**: The Create Task form presents a closed-by-default **Due date or window** calendar picker (1 date submits `due_date`, 2 dates submit `start_due_date` and `end_due_date`, formatted with locale short dates when closed) alongside a non-destructive **Repeat** toggle switch that reveals recurring options (preserving recurring state when toggled off and on). Weekly and monthly day-of-month rules use unified 2-endpoint visual range pickers (`Mon`–`Sun` bar and `1–31` grid with a clamping note), monthly weekday-of-month reuses the `Mon`–`Sun` bar in single-select mode, and all pickers and optional date fields expose a **Clear** action.
+
 **Household permissions**: Any authenticated household member may manage any household task outside the personal Due Today summary and assign a task to any current household member. Assignment scope filters the Due Today presentation only; it does not introduce an authorization boundary. No administrator or role hierarchy is required for the MVP.
 
 ## Security & Deployment Note
